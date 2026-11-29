@@ -195,6 +195,18 @@ private:
     void renderLeftSidebar();
     void renderActivityBar();
     void renderProjectExplorerTree();
+    void renderExplorerProjectSection();
+    void renderExplorerPhysicalConnections();
+    void renderExplorerLogicalConnections();
+    void renderExplorerDatasets();
+    void renderExplorerFlowOperators();
+    void renderExplorerSavedQueries();
+    void renderExplorerQueryRow(int index, int &outDuplicateIdx);
+    void assignQueryToFolder(const std::string &queryName, const std::string &folderName);
+    void renderExplorerTasks();
+    void openTaskEditor(const cppsqlx::Task &task);
+    void renderExplorerWorkflows();
+    void renderExplorerSettingsSection();
     void renderMainContentZone();
     void renderStatusBar();
 
@@ -232,7 +244,12 @@ private:
     void renderConsolePanel();
     void renderQueryResultsPanel();
     void renderTaskManagementModals();
+    void renderEditTaskStepsModal();
+    void renderRenameTaskModal();
+    void renderDeleteTaskModal();
     void renderQueryInspectAndDeleteModals();
+    void renderInspectQueryModal();
+    void renderDeleteQueryModal();
     void renderQueryTextEditor();
     void executeRawSqlQuery(const std::string &sqlText);
 
