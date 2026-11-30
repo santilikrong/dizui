@@ -19,6 +19,7 @@
 #include <atomic>
 #include <mutex>
 #include <deque>
+#include <functional>
 #include <unordered_set>
 
 namespace ed = ax::NodeEditor;
@@ -192,6 +193,18 @@ private:
     // =========================================================================
     // Architecture principale
     void renderUI();
+    void renderMainDockSpace();
+    void handleGlobalShortcuts();
+    void formatSqlEditorBuffer();
+    void copyCompiledSqlToClipboard();
+    void syncCompiledSqlToEditor();
+    void renderMainMenuBar();
+    void renderFileMenu();
+    void renderEditMenu();
+    void renderViewMenu();
+    void renderLanguageMenu();
+    void renderHelpMenu();
+    void renderToolbarConnectionSelectors();
     void renderLeftSidebar();
     void renderActivityBar();
     void renderProjectExplorerTree();
@@ -212,33 +225,65 @@ private:
 
     // Éditeur visuel de requêtes (Query Designer)
     void renderQueryEditor();
+    void renderQueryEditorToolbar();
+    void renderSqlPreviewModal();
+    void renderSaveQueryModal();
+    std::vector<cppsqlx::ColumnMetadata> deduceQueryOutputSchema(const std::string &compiledSql);
+    nlohmann::json captureVisualQueryState() const;
     void renderQueryCanvas(float canvas_height);
     void renderQueryResultTable(float bottom_zone_height);
     void renderQueryModals();
+    void renderJoinModal();
+    void renderPredicateModal();
+    void renderSimplePredicateEditor(const std::string &modalTargetDisplay);
+    void renderAdvancedPredicateEditor();
     void handleCanvasInteraction();
     void renderCanvasDatasetNodes();
+    void renderSingleDatasetNode(VisualQueryNode &visualNode);
+    void propagateNodeAliasChange(uintptr_t nodeId, const std::string &oldAlias, const std::string &newAlias);
     void renderCanvasFilterNodes();
+    void mergeLegacyPredicatesIfNeeded();
     void renderCanvasJoinNodes();
     void handleCanvasActions();
+    std::string resolvePinQualifiedName(uintptr_t pinId, const std::string &fallback = "") const;
+    const SavedQuery *findSavedQuery(const std::string &queryName) const;
+    void renderGraphFieldsPalette(const std::function<void(const std::string &)> &onSelectField, bool showTooltips);
 
     // Éditeur visuel de workflows (Workflow Designer)
     void renderWorkflowEditor();
     void renderWorkflowToolbar();
     void renderWorkflowCanvas();
+    void handlePendingWorkflowDrop(bool &hasPendingDrop, const std::string &taskName, const ImVec2 &mousePos);
+    void syncWorkflowNodeStatuses();
+    void renderWorkflowNode(WorkflowJobNode &node, float deltaTime);
+    void renderWorkflowNodePins(const WorkflowJobNode &node);
+    void handleWorkflowCanvasActions();
     void renderWorkflowModals();
+    void renderWorkflowJsonModal();
+    void renderSaveWorkflowModal();
+    void renderRunWorkflowModal();
+    nlohmann::json captureWorkflowVisualState() const;
 
     // Modales globales
     void renderGlobalModals();
     void renderReverseEngineeringModal();
+    void renderReverseTablesPanel(cppsqlx::DatabaseMetadata &metaDiscover, float panelHeight);
+    void renderReverseStructurePanel(float panelHeight);
     void renderCreateTaskModal();
+    void renderTaskStepBuilderPanel(float panelWidth, float panelHeight);
+    void renderTaskStepsPreviewPanel(float panelWidth, float panelHeight);
     void renderSaveProjectAsModal();
     void renderOpenProjectModal();
+    bool renderProjectDirectoryList(const char *childId, float listHeight, bool allowDoubleClickOpen);
     void renderRenameModals();
 
     void renderCanvasProjectionNode();
     void renderExpressionEditorModal();
+    void renderSqlFunctionsCatalogPane(const std::function<void(const std::string &, bool, bool)> &onSelectFunction);
 
     void renderConnectionModals();
+    void renderPhysicalConnectionModal();
+    void renderLogicalConnectionModal();
 
     void applyTheme(AppTheme theme);
     void renderConsolePanel();
@@ -250,14 +295,12 @@ private:
     void renderQueryInspectAndDeleteModals();
     void renderInspectQueryModal();
     void renderDeleteQueryModal();
-    void renderQueryTextEditor();
-    void executeRawSqlQuery(const std::string &sqlText);
-
-    void openCtePreviewModal(const std::string &cteQueryName);
-    void renderCtePreviewModal();
-    void renderCteStackEditor();
-
-    void renderQueryFolderModals();
+    struct SqlCompletionCandidate
+    {
+        std::string label;  // Texte inséré (ex: "t_employes" ou "matricule")
+        std::string detail; // Type ou provenance (ex: "Table", "CTE", "t_employes (varchar)")
+        bool isTableOrCte = false;
+    };
 
     struct CteChainStep
     {
@@ -268,6 +311,31 @@ private:
         const VisualQueryNode *canvasNode = nullptr;
     };
 
+    bool hasActiveDatabaseConnection() const;
+    void renderQueryTextEditor();
+    void renderQueryTextToolbar(bool hasConnection, bool hasSql);
+    void renderSqlAutocomplete(const ImVec2 &textStartPos);
+    std::vector<SqlCompletionCandidate> collectSqlAutocompleteCandidates(const std::string &fullText, int cursor, int &outReplaceStart) const;
+    void renderSqlAutocompletePopup(const std::vector<SqlCompletionCandidate> &candidates, const ImVec2 &popupPos, int replaceStart, int cursor);
+    void executeRawSqlQuery(const std::string &sqlText);
+
+    void openCtePreviewModal(const std::string &cteQueryName);
+    void renderCtePreviewModal();
+    void renderCtePreviewGraph();
+    void renderCtePreviewNodes();
+    void renderCtePreviewPredicates();
+    void renderCtePreviewLinks();
+    void renderCtePreviewProjection();
+    void renderCteStackEditor();
+    void renderCteStackToolbar(bool hasNodes, bool hasConnection);
+    void handleCteStackDragDrop();
+    std::vector<CteChainStep> buildCteStackPipeline() const;
+    void toggleProjectionColumn(VisualQueryNode &node, size_t colIdx, const std::string &colName);
+    void renderCteStackStepCard(int stepIdx, const CteChainStep &step, bool hasConnection, float cardWidth, float leftMargin, float startTopY);
+    void renderCteStackFinalProjectionCard(float cardWidth, float leftMargin, float startTopY);
+
+    void renderQueryFolderModals();
+
     void collectCteDependenciesRecursive(
         const std::string &cteName,
         std::unordered_set<std::string> &visited,
@@ -275,6 +343,10 @@ private:
         int currentDepth = 0) const;
 
     // Helpers de compilation modulaire du graphe visuel
+    const VisualQueryNode *findVisualNodeById(uintptr_t nodeId) const;
+    std::shared_ptr<cppsqlx::Dataset> resolveNodeAsDataset(const VisualQueryNode &node) const;
+    std::string buildNodeWhereSql(uintptr_t targetNodeId, const std::string &aliasPrefix) const;
+
     cppsqlx::SQLExpression buildPredicateComparisonExpr(
         const cppsqlx::SQLExpression &leftExpr,
         cppsqlx::SQLOperator op,
@@ -291,7 +363,29 @@ private:
         const std::set<uintptr_t> &alreadyEmbeddedNodeIds = {},
         const std::string &unionCteAlias = "") const;
 
+    std::optional<cppsqlx::SelectQuery> buildUnionBranchSelectQuery(
+        cppsqlx::SelectQuery &rootQuery,
+        const VisualQueryNode &node,
+        std::string &outBranchName) const;
+    void collectUnionChain(
+        std::vector<const VisualQueryNode *> &outNodes,
+        std::vector<cppsqlx::SetOperator> &outOps,
+        std::set<uintptr_t> &outUnionedIds) const;
+    void compileUnionOuterSelect(
+        cppsqlx::SelectQuery &query,
+        const std::string &unionCteName,
+        const VisualQueryNode *firstNode,
+        bool &outHasAggregate);
+    void compileUnionExternalJoins(
+        cppsqlx::SelectQuery &query,
+        const std::string &unionCteName,
+        std::set<uintptr_t> &unionedNodeIds) const;
     cppsqlx::SelectQuery compileUnionGraphToSelectQuery();
+
+    void restoreVisualNodesFromJson(const nlohmann::json &vState);
+    void restoreVisualLinksFromJson(const nlohmann::json &vState);
+    void restoreVisualPredicatesFromJson(const nlohmann::json &vState);
+    void restoreVisualProjectionsFromJson(const nlohmann::json &vState);
 
     void renderAiAssistantPanel();
     void sendPromptToOllamaAsync(const std::string &userPrompt);
@@ -360,10 +454,18 @@ private:
     char m_activeWorkflowDescBuf[512] = "";
     std::string m_compiledWorkflowJson = "";
 
+    struct LiveJobProgress
+    {
+        int currentStep = 0;
+        int totalSteps = 0;
+    };
+
     std::atomic<bool> m_isWorkflowRunning{false};
     std::mutex m_workflowStatusMutex;
     std::map<std::string, VisualJobStatus> m_liveJobStatuses;
     std::map<std::string, std::string> m_liveJobMessages;
+    std::map<std::string, LiveJobProgress> m_liveJobProgress;
+    std::jthread m_workflowThread;
 
     // États des modales et formulaires UI
     bool m_showReverseModal = false;
@@ -498,13 +600,6 @@ private:
     std::array<char, 32768> m_rawSqlEditorBuf{};
 
     // Autocomplétion dans l'éditeur SQL texte
-    struct SqlCompletionCandidate
-    {
-        std::string label;  // Texte inséré (ex: "t_employes" ou "matricule")
-        std::string detail; // Type ou provenance (ex: "Table", "CTE", "t_employes (varchar)")
-        bool isTableOrCte = false;
-    };
-
     int m_sqlEditorCursorPos = 0;
     bool m_showSqlAutocomplete = false;
     int m_sqlAutocompleteSelectedIdx = 0;
