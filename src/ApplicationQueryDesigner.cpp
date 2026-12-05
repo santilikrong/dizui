@@ -1,6 +1,7 @@
 #include "Application.hpp"
 #include <Localization.hpp>
 #include "IconsLucide.hpp"
+#include "IconStyle.hpp"
 #include "SqlFunctionsCatalog.hpp"
 #include <cppsqlx/sqlliterals.hpp>
 #include <cppsqlx/sqljoinexpressionbuilder.hpp>
@@ -102,6 +103,13 @@ namespace
             }
         }
     }
+
+}
+
+bool Application::hasInvalidQueryParameter() const
+{
+    return std::any_of(m_visualQueryPredicates.begin(), m_visualQueryPredicates.end(), [](const auto &predicate)
+                       { return predicate.useParameter && predicate.parameterName.empty(); });
 }
 
 const Application::SavedQuery *Application::findSavedQuery(const std::string &queryName) const
@@ -179,6 +187,7 @@ void Application::renderQueryEditor()
     renderQueryModals();
     renderSqlPreviewModal();
     renderSaveQueryModal();
+    renderQueryParameterModal();
 }
 
 void Application::renderQueryEditorToolbar()
@@ -203,7 +212,7 @@ void Application::renderQueryEditorToolbar()
     // 0: Recentrer la caméra sur le graphe
     ImGui::SetCursorPosX(actionsX);
     ImGui::SetCursorPosY(targetButtonsY);
-    if (ImGui::Button(ICON_LC_MAXIMIZE_2, ImVec2(32.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_MAXIMIZE_2, "", "###QueryRecenter", ImVec2(32.0f, 28.0f)))
     {
         ed::SetCurrentEditor(m_queryContext);
         ed::NavigateToContent();
@@ -214,7 +223,7 @@ void Application::renderQueryEditorToolbar()
     // 1: Visualiser le SQL généré
     ImGui::SameLine();
     ImGui::SetCursorPosY(targetButtonsY);
-    if (ImGui::Button(ICON_LC_SEARCH, ImVec2(32.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_SEARCH, "", "###QueryPreview", ImVec2(32.0f, 28.0f)))
     {
         m_compiledSQLPreview = compileVisualGraphToSQL();
         m_showSQLPreviewModal = true;
@@ -224,14 +233,14 @@ void Application::renderQueryEditorToolbar()
     // 2: Enregistrer la requête dans le projet
     ImGui::SameLine();
     ImGui::SetCursorPosY(targetButtonsY);
-    if (ImGui::Button(ICON_LC_PLUS_CIRCLE, ImVec2(32.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_PLUS_CIRCLE, "", "###QuerySave", ImVec2(32.0f, 28.0f)))
         m_showSaveQueryModal = true;
     ImGui::SetItemTooltip("Enregistrer cette requête dans le catalogue du projet");
 
     // 3: Effacer le canevas
     ImGui::SameLine();
     ImGui::SetCursorPosY(targetButtonsY);
-    if (ImGui::Button(ICON_LC_TRASH, ImVec2(32.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_TRASH, "", "###QueryClear", ImVec2(32.0f, 28.0f)))
     {
         m_visualQueryNodes.clear();
         m_visualQueryLinks.clear();
@@ -249,8 +258,27 @@ void Application::renderQueryEditorToolbar()
     // 4: Exécuter la requête
     ImGui::SameLine();
     ImGui::SetCursorPosY(targetButtonsY);
-    if (ImGui::Button(ICON_LC_PLAY, ImVec2(32.0f, 28.0f)))
-        executeVisualQuery(compileVisualGraphToSQL());
+    if (dizui::icons::button(ICON_LC_PLAY, "", "###QueryRun", ImVec2(32.0f, 28.0f)))
+    {
+        if (hasInvalidQueryParameter())
+        {
+            m_queryResultRows.clear();
+            m_executionError = tr("where_modal.parameter_required");
+            m_showQueryResultsPanel = true;
+            m_focusQueryResultsTab = true;
+        }
+        else
+        {
+            m_pendingParameterizedQuerySql = compileVisualGraphToSQL();
+            if (m_compiledQueryParameterNames.empty())
+                executeVisualQuery(m_pendingParameterizedQuerySql);
+            else
+            {
+                m_queryParameterValueBuffers.assign(m_compiledQueryParameterNames.size(), {});
+                m_showQueryParameterModal = true;
+            }
+        }
+    }
     ImGui::SetItemTooltip("Exécuter la requête (Interroger PostgreSQL)");
 
     ImGui::PopStyleVar(1);
@@ -269,7 +297,7 @@ void Application::renderSqlPreviewModal()
     if (!ImGui::BeginPopupModal("Aperçu de la Requête Compilée", &m_showSQLPreviewModal, ImGuiWindowFlags_None))
         return;
 
-    ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s  Code SQL natif généré via cppsqlx", ICON_LC_BOX);
+    dizui::icons::drawIconLabel(ICON_LC_BOX, "Code SQL natif généré via cppsqlx", ImVec4(0.3f, 0.75f, 1.0f, 1.0f));
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -386,6 +414,8 @@ nlohmann::json Application::captureVisualQueryState() const
                                         {"op", static_cast<int>(p.op)},
                                         {"value", p.value},
                                         {"connectedSrcPinId", p.connectedSrcPinId},
+                                        {"useParameter", p.useParameter},
+                                        {"parameterName", p.parameterName},
                                         {"isCustomExpression", p.isCustomExpression},
                                         {"customSqlCondition", p.customSqlCondition}});
     }
@@ -423,7 +453,7 @@ void Application::renderSaveQueryModal()
     if (!ImGui::BeginPopupModal("Enregistrer la requête dans le Projet", &m_showSaveQueryModal, ImGuiWindowFlags_NoResize))
         return;
 
-    ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s  Ajout au catalogue des requêtes", ICON_LC_FOLDER_OPEN);
+    dizui::icons::drawIconLabel(ICON_LC_FOLDER_OPEN, "Ajout au catalogue des requêtes", ImVec4(0.3f, 0.75f, 1.0f, 1.0f));
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -451,7 +481,7 @@ void Application::renderSaveQueryModal()
 
     ImGui::SameLine();
 
-    bool canSaveQuery = (std::strlen(m_saveQueryNameBuf) > 0);
+    bool canSaveQuery = (std::strlen(m_saveQueryNameBuf) > 0) && !hasInvalidQueryParameter();
     if (!canSaveQuery)
         ImGui::BeginDisabled();
 
@@ -476,6 +506,7 @@ void Application::renderSaveQueryModal()
             std::move(compiledJson),
             std::move(deducedSchema),
             ""};
+        updatedQuery.parameterNames = m_compiledQueryParameterNames;
 
         auto it = std::find_if(m_savedQueries.begin(), m_savedQueries.end(),
                                [&qName](const SavedQuery &q)
@@ -497,6 +528,48 @@ void Application::renderSaveQueryModal()
     if (!canSaveQuery)
         ImGui::EndDisabled();
 
+    ImGui::EndPopup();
+}
+
+void Application::renderQueryParameterModal()
+{
+    if (m_showQueryParameterModal)
+        ImGui::OpenPopup(tr("query_params.title"));
+
+    ImGui::SetNextWindowSize(ImVec2(480.0f, 160.0f), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal(tr("query_params.title"), &m_showQueryParameterModal, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    ImGui::TextDisabled("%s", tr("query_params.hint"));
+    ImGui::Separator();
+    for (size_t i = 0; i < m_compiledQueryParameterNames.size(); ++i)
+    {
+        if (i >= m_queryParameterValueBuffers.size())
+            m_queryParameterValueBuffers.emplace_back();
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::TextUnformatted(m_compiledQueryParameterNames[i].c_str());
+        ImGui::SetNextItemWidth(300.0f);
+        ImGui::InputText("##value", m_queryParameterValueBuffers[i].data(), m_queryParameterValueBuffers[i].size());
+        ImGui::PopID();
+    }
+
+    ImGui::Separator();
+    if (ImGui::Button(tr("btn.cancel"), ImVec2(100.0f, 0.0f)))
+    {
+        m_showQueryParameterModal = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("query_params.run"), ImVec2(120.0f, 0.0f)))
+    {
+        std::vector<std::string> values;
+        values.reserve(m_queryParameterValueBuffers.size());
+        for (const auto &buffer : m_queryParameterValueBuffers)
+            values.emplace_back(buffer.data());
+        executeVisualQuery(m_pendingParameterizedQuerySql, values);
+        m_showQueryParameterModal = false;
+        ImGui::CloseCurrentPopup();
+    }
     ImGui::EndPopup();
 }
 
@@ -541,7 +614,7 @@ void Application::renderQueryResultTable(float bottom_zone_height)
 
     if (!m_executionError.empty())
     {
-        ImGui::TextColored(ImVec4(0.9f, 0.3f, 0.3f, 1.0f), "%s %s", ICON_LC_ALERT_CIRCLE, m_executionError.c_str());
+        dizui::icons::drawIconLabel(ICON_LC_ALERT_CIRCLE, m_executionError.c_str(), ImVec4(0.9f, 0.3f, 0.3f, 1.0f));
     }
     else if (m_queryResultRows.empty())
     {
@@ -587,7 +660,9 @@ void Application::renderQueryResultsPanel()
     {
         if (!m_executionError.empty())
         {
-            ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.0f), "%s  %s : %s", ICON_LC_ALERT_TRIANGLE, tr("results.sql_error"), m_executionError.c_str());
+            dizui::icons::drawIconLabel(ICON_LC_ALERT_TRIANGLE,
+                                        (std::string(tr("results.sql_error")) + " : " + m_executionError).c_str(),
+                                        ImVec4(0.95f, 0.35f, 0.35f, 1.0f));
         }
         else if (m_queryResultHeaders.empty() || m_queryResultRows.empty())
         {
@@ -793,17 +868,19 @@ void Application::renderSingleDatasetNode(VisualQueryNode &visualNode)
 
     if (visualNode.isCTE)
     {
-        ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.25f, 1.0f), "%s  CTE: %s", ICON_LC_FILE_TEXT, visualNode.datasetName.c_str());
+        dizui::icons::drawIconLabel(ICON_LC_FILE_TEXT, ("CTE: " + visualNode.datasetName).c_str(), ImVec4(0.95f, 0.70f, 0.25f, 1.0f));
         ImGui::SameLine(250.0f);
         ImGui::PushID(("preview_cte_" + std::to_string(visualNode.id)).c_str());
-        if (ImGui::SmallButton(ICON_LC_EYE))
+        if (dizui::icons::smallButton(ICON_LC_EYE, ("###PreviewCte" + std::to_string(visualNode.id)).c_str()))
             m_pendingCtePreviewName = visualNode.datasetName;
         ImGui::SetItemTooltip("%s '%s'", tr("node.preview_cte_tooltip"), visualNode.datasetName.c_str());
         ImGui::PopID();
     }
     else
     {
-        ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s  %s: %s", ICON_LC_DATABASE, tr("node.table_prefix"), visualNode.datasetName.c_str());
+        dizui::icons::drawIconLabel(ICON_LC_DATABASE,
+                                    (std::string(tr("node.table_prefix")) + ": " + visualNode.datasetName).c_str(),
+                                    ImVec4(0.3f, 0.75f, 1.0f, 1.0f));
     }
 
     ImGui::TextDisabled("  %s :", tr("node.alias_label"));
@@ -875,7 +952,7 @@ void Application::renderSingleDatasetNode(VisualQueryNode &visualNode)
         ImGui::SameLine(280.0f);
         uintptr_t outputPinId = inputPinId + 500;
         ed::BeginPin(outputPinId, ed::PinKind::Output);
-        ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 0.5f), ICON_LC_CHEVRON_RIGHT);
+        ImGui::TextColored(dizui::icons::Niagara, "%s", ICON_LC_CHEVRON_RIGHT);
         ed::EndPin();
     };
 
@@ -963,7 +1040,7 @@ void Application::renderCanvasFilterNodes()
     ed::BeginNode(predicateNode.id);
     ImGui::BeginGroup();
 
-    ImGui::TextColored(ImVec4(0.75f, 0.55f, 1.0f, 1.0f), "%s  %s", ICON_LC_FILTER, tr("filter.node_title"));
+    dizui::icons::drawIconLabel(ICON_LC_FILTER, tr("filter.node_title"), ImVec4(0.75f, 0.55f, 1.0f, 1.0f));
     ImGui::Spacing();
     ImGui::Dummy(ImVec2(0.0f, 2.0f));
 
@@ -991,7 +1068,10 @@ void Application::renderCanvasFilterNodes()
     else
     {
         std::string opSymbol = std::string(cppsqlx::toSQL(predicateNode.op));
-        summary = liveTargetColumn + " " + opSymbol + " " + (predicateNode.value.empty() ? "?" : predicateNode.value);
+        const std::string value = predicateNode.useParameter
+                                      ? ":" + predicateNode.parameterName
+                                      : (predicateNode.value.empty() ? "?" : predicateNode.value);
+        summary = liveTargetColumn + " " + opSymbol + " " + value;
     }
 
     if (summary.length() > 34)
@@ -1010,7 +1090,7 @@ void Application::renderCanvasFilterNodes()
     ImGui::SameLine();
 
     ed::BeginPin(predicateNode.outputPinId, ed::PinKind::Output);
-    ImGui::TextColored(ImVec4(0.55f, 0.35f, 0.9f, 0.6f), " %s", ICON_LC_CHEVRON_RIGHT);
+    dizui::icons::drawGlyph(ICON_LC_CHEVRON_RIGHT);
     ed::EndPin();
 
     ImGui::EndGroup();
@@ -1168,10 +1248,9 @@ void Application::renderCanvasProjectionNode()
     ed::BeginNode(PROJECTION_NODE_ID);
     ImGui::BeginGroup();
 
-    ImGui::TextColored(ImVec4(0.35f, 0.80f, 1.0f, 1.0f), "%s  %s", ICON_LC_LAYERS, tr("projection.node_title"));
+    dizui::icons::drawIconLabel(ICON_LC_LAYERS, tr("projection.node_title"), ImVec4(0.35f, 0.80f, 1.0f, 1.0f));
     ImGui::SameLine(250.0f);
-    std::string addExprBtn = std::string(ICON_LC_PLUS_CIRCLE) + " " + tr("projection.btn_add_expr") + "###AddProjExprBtn";
-    if (ImGui::SmallButton(addExprBtn.c_str()))
+    if (dizui::icons::smallButton(ICON_LC_PLUS_CIRCLE, "###AddProjExprBtn"))
     {
         m_editingProjectionIndex = -1;
         std::memset(m_exprAliasBuf, 0, sizeof(m_exprAliasBuf));
@@ -1268,7 +1347,7 @@ void Application::renderGraphFieldsPalette(const std::function<void(const std::s
 
         if (node.isCTE)
         {
-            if (ImGui::TreeNodeEx(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+            if (dizui::icons::treeNodeEx(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
             {
                 if (const SavedQuery *sq = findSavedQuery(node.datasetName))
                 {
@@ -1291,7 +1370,7 @@ void Application::renderGraphFieldsPalette(const std::function<void(const std::s
         else if (m_activeProject && m_activeProject->datasets().contains(node.datasetName))
         {
             const auto &ds = m_activeProject->datasets().at(node.datasetName);
-            if (ImGui::TreeNodeEx(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+            if (dizui::icons::treeNodeEx(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
             {
                 for (const auto &[idx, col] : ds.columns())
                 {
@@ -1338,9 +1417,9 @@ void Application::renderJoinModal()
     }
 
     if (m_editingJoinLink->isSetOperation)
-        ImGui::TextColored(ImVec4(0.75f, 0.45f, 0.95f, 1.0f), "%s  %s", ICON_LC_SETTINGS, tr("join_modal.union_subtitle"));
+        dizui::icons::drawIconLabel(ICON_LC_SETTINGS, tr("join_modal.union_subtitle"), ImVec4(0.75f, 0.45f, 0.95f, 1.0f));
     else
-        ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s  %s", ICON_LC_SETTINGS, tr("join_modal.join_subtitle"));
+        dizui::icons::drawIconLabel(ICON_LC_SETTINGS, tr("join_modal.join_subtitle"), ImVec4(0.3f, 0.75f, 1.0f, 1.0f));
 
     ImGui::Separator();
     ImGui::Spacing();
@@ -1496,10 +1575,28 @@ void Application::renderSimplePredicateEditor(const std::string &modalTargetDisp
     ImGui::SetNextItemWidth(-1.0f);
     char valBuf[256];
     copyStringToBuffer(valBuf, m_editingPredicate->value);
+    if (m_editingPredicate->useParameter)
+        ImGui::BeginDisabled();
     if (ImGui::InputText("##pred_value_input", valBuf, sizeof(valBuf)))
         m_editingPredicate->value = valBuf;
+    if (m_editingPredicate->useParameter)
+        ImGui::EndDisabled();
 
     ImGui::EndTable();
+
+    ImGui::Spacing();
+    ImGui::Checkbox(tr("where_modal.use_parameter"), &m_editingPredicate->useParameter);
+    if (m_editingPredicate->useParameter)
+    {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(220.0f);
+        char parameterName[128];
+        copyStringToBuffer(parameterName, m_editingPredicate->parameterName);
+        if (ImGui::InputText(tr("where_modal.parameter_name"), parameterName, sizeof(parameterName)))
+            m_editingPredicate->parameterName = parameterName;
+        if (m_editingPredicate->parameterName.empty())
+            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s", tr("where_modal.parameter_required"));
+    }
 }
 
 void Application::renderAdvancedPredicateEditor()
@@ -1538,6 +1635,7 @@ void Application::renderAdvancedPredicateEditor()
     float centerWidth = ImGui::GetContentRegionAvail().x - 225.0f;
     ImGui::BeginChild("WhereFormulaZone", ImVec2(centerWidth, bodyHeight), true);
     ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "%s", tr("where_modal.sql_condition_header"));
+    ImGui::TextDisabled("%s", tr("where_modal.named_parameter_hint"));
     ImGui::Separator();
 
     if (s_whereCursorState.needsRefocus)
@@ -1591,12 +1689,12 @@ void Application::renderPredicateModal()
     if (m_editingPredicate != nullptr && m_editingPredicate->isCustomExpression)
         ImGui::SetNextWindowSize(ImVec2(860.0f, 440.0f), ImGuiCond_Appearing);
     else
-        ImGui::SetNextWindowSize(ImVec2(520.0f, 240.0f), ImGuiCond_Appearing);
+        ImGui::SetNextWindowSize(ImVec2(540.0f, 290.0f), ImGuiCond_Appearing);
 
     if (!ImGui::BeginPopupModal(whereModalTitle.c_str(), &m_showPredicateModal, ImGuiWindowFlags_None))
         return;
 
-    ImGui::TextColored(ImVec4(0.75f, 0.55f, 1.0f, 1.0f), "%s  %s", ICON_LC_FILTER, tr("where_modal.subtitle"));
+    dizui::icons::drawIconLabel(ICON_LC_FILTER, tr("where_modal.subtitle"), ImVec4(0.75f, 0.55f, 1.0f, 1.0f));
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -1627,7 +1725,7 @@ void Application::renderPredicateModal()
         }
         else
         {
-            ImGui::SetWindowSize(ImVec2(520.0f, 240.0f));
+            ImGui::SetWindowSize(ImVec2(540.0f, 290.0f));
         }
     }
 
@@ -1653,6 +1751,9 @@ void Application::renderPredicateModal()
         ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
+    const bool canSavePredicate = !m_editingPredicate->useParameter || !m_editingPredicate->parameterName.empty();
+    if (!canSavePredicate)
+        ImGui::BeginDisabled();
     if (ImGui::Button(tr("btn.save"), ImVec2(120.0f, 0.0f)))
     {
         if (m_editingPredicate->isCustomExpression)
@@ -1667,6 +1768,8 @@ void Application::renderPredicateModal()
         m_showPredicateModal = false;
         ImGui::CloseCurrentPopup();
     }
+    if (!canSavePredicate)
+        ImGui::EndDisabled();
 
     ImGui::EndPopup();
 }
@@ -1738,7 +1841,7 @@ void Application::renderExpressionEditorModal()
     if (!ImGui::BeginPopupModal(exprModalTitle.c_str(), &m_showExpressionModal, ImGuiWindowFlags_None))
         return;
 
-    ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.25f, 1.0f), "%s  %s", ICON_LC_CPU, tr("expr_modal.subtitle"));
+    dizui::icons::drawIconLabel(ICON_LC_CPU, tr("expr_modal.subtitle"), ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -1967,9 +2070,11 @@ void Application::renderCtePreviewNodes()
         ImGui::BeginGroup();
 
         if (node.isCTE)
-            ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.25f, 1.0f), "%s  CTE: %s", ICON_LC_FILE_TEXT, node.datasetName.c_str());
+            dizui::icons::drawIconLabel(ICON_LC_FILE_TEXT, ("CTE: " + node.datasetName).c_str(), ImVec4(0.95f, 0.70f, 0.25f, 1.0f));
         else
-            ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s  %s: %s", ICON_LC_DATABASE, tr("node.table_prefix"), node.datasetName.c_str());
+            dizui::icons::drawIconLabel(ICON_LC_DATABASE,
+                                        (std::string(tr("node.table_prefix")) + ": " + node.datasetName).c_str(),
+                                        ImVec4(0.3f, 0.75f, 1.0f, 1.0f));
 
         ImGui::TextDisabled("  %s : %s", tr("node.alias_label"), node.alias.c_str());
         ImGui::Spacing();
@@ -1991,7 +2096,7 @@ void Application::renderCtePreviewNodes()
 
             ImGui::SameLine(275.0f);
             ed::BeginPin(outPin, ed::PinKind::Output);
-            ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 0.5f), ICON_LC_CHEVRON_RIGHT);
+            ImGui::TextColored(dizui::icons::Niagara, "%s", ICON_LC_CHEVRON_RIGHT);
             ed::EndPin();
         };
 
@@ -2028,7 +2133,7 @@ void Application::renderCtePreviewPredicates()
         }
 
         ed::BeginNode(pred.id);
-        ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.25f, 1.0f), "%s  %s", ICON_LC_FILTER, tr("filter.node_title"));
+        dizui::icons::drawIconLabel(ICON_LC_FILTER, tr("filter.node_title"), ImVec4(0.95f, 0.65f, 0.25f, 1.0f));
         uintptr_t predInPin = pred.id + 500000;
         ed::BeginPin(predInPin, ed::PinKind::Input);
         ImGui::Text("%s  '%s'", pred.targetColumn.c_str(), pred.value.c_str());
@@ -2076,7 +2181,7 @@ void Application::renderCtePreviewLinks()
 
         ed::BeginNode(link.centralNodeId);
         ed::BeginPin(link.leftPinId, ed::PinKind::Input);
-        ImGui::TextColored(joinColor, "%s", ICON_LC_GIT_MERGE);
+        ImGui::TextColored(dizui::icons::Niagara, "%s", ICON_LC_GIT_MERGE);
         ed::EndPin();
 
         ImGui::SameLine();
@@ -2084,7 +2189,7 @@ void Application::renderCtePreviewLinks()
 
         ImGui::SameLine();
         ed::BeginPin(link.rightPinId, ed::PinKind::Output);
-        ImGui::TextColored(joinColor, "%s", ICON_LC_CHEVRON_RIGHT);
+        ImGui::TextColored(dizui::icons::Niagara, "%s", ICON_LC_CHEVRON_RIGHT);
         ed::EndPin();
         ed::EndNode();
 
@@ -2114,7 +2219,7 @@ void Application::renderCtePreviewProjection()
     }
 
     ed::BeginNode(999999);
-    ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "%s  %s", ICON_LC_LAYERS, tr("projection.node_title"));
+    dizui::icons::drawIconLabel(ICON_LC_LAYERS, tr("projection.node_title"), ImVec4(0.35f, 0.85f, 0.45f, 1.0f));
     ImGui::Spacing();
     ImGui::Dummy(ImVec2(0.0f, 2.0f));
 
@@ -2169,12 +2274,13 @@ void Application::renderCtePreviewModal()
     if (!isOpen)
         ImGui::CloseCurrentPopup();
 
-    ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.25f, 1.0f), "%s  %s : %s", ICON_LC_FILE_TEXT, tr("cte_preview.subquery_label"), m_previewCteName.c_str());
+    dizui::icons::drawIconLabel(ICON_LC_FILE_TEXT,
+                                (std::string(tr("cte_preview.subquery_label")) + " : " + m_previewCteName).c_str(),
+                                ImVec4(0.95f, 0.70f, 0.25f, 1.0f));
 
     float rightBtnWidth = 295.0f;
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - rightBtnWidth + 16.0f);
-    std::string openEditLabel = std::string(ICON_LC_FOLDER_OPEN) + "  " + tr("cte_preview.btn_open_edit") + "###CteOpenEditBtn";
-    if (ImGui::Button(openEditLabel.c_str(), ImVec2(185.0f, 26.0f)))
+    if (dizui::icons::button(ICON_LC_FOLDER_OPEN, tr("cte_preview.btn_open_edit"), "###CteOpenEditBtn", ImVec2(185.0f, 26.0f)))
     {
         if (const SavedQuery *foundQuery = findSavedQuery(m_previewCteName))
             loadQueryIntoVisualDesigner(*foundQuery);

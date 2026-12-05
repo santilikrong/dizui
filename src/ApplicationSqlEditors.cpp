@@ -1,6 +1,7 @@
 #include "Application.hpp"
 #include <Localization.hpp>
 #include "IconsLucide.hpp"
+#include "IconStyle.hpp"
 #include "SqlEditorHelpers.hpp"
 #include <imgui_internal.h>
 #include <algorithm>
@@ -81,8 +82,7 @@ void Application::renderQueryTextToolbar(bool hasConnection, bool hasSql)
         ImGui::BeginDisabled();
 
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.58f, 0.30f, 0.90f));
-    std::string runSqlBtnLabel = std::string(ICON_LC_PLAY) + "  " + tr("sql_editor.btn_run") + "###RunRawSqlBtn";
-    if (ImGui::Button(runSqlBtnLabel.c_str(), ImVec2(220.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_PLAY, tr("sql_editor.btn_run"), "###RunRawSqlBtn", ImVec2(220.0f, 28.0f)))
         executeRawSqlQuery(std::string(m_rawSqlEditorBuf.data()));
     ImGui::PopStyleColor();
 
@@ -90,8 +90,7 @@ void Application::renderQueryTextToolbar(bool hasConnection, bool hasSql)
         ImGui::EndDisabled();
 
     ImGui::SameLine();
-    std::string clearSqlBtnLabel = std::string(ICON_LC_TRASH) + "  " + tr("sql_editor.btn_clear") + "###ClearRawSqlBtn";
-    if (ImGui::Button(clearSqlBtnLabel.c_str(), ImVec2(100.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_TRASH, tr("sql_editor.btn_clear"), "###ClearRawSqlBtn", ImVec2(100.0f, 28.0f)))
     {
         m_rawSqlEditorBuf.fill('\0');
         m_showSqlAutocomplete = false;
@@ -100,8 +99,7 @@ void Application::renderQueryTextToolbar(bool hasConnection, bool hasSql)
     ImGui::SameLine();
     if (!hasSql)
         ImGui::BeginDisabled();
-    std::string formatSqlBtnLabel = std::string(ICON_LC_ALIGN_LEFT) + "  " + tr("sql_editor.btn_format") + "###FormatRawSqlBtn";
-    if (ImGui::Button(formatSqlBtnLabel.c_str(), ImVec2(115.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_ALIGN_LEFT, tr("sql_editor.btn_format"), "###FormatRawSqlBtn", ImVec2(115.0f, 28.0f)))
     {
         std::string formatted = dizui::sql::formatRawSqlQuery(std::string(m_rawSqlEditorBuf.data()));
         std::snprintf(m_rawSqlEditorBuf.data(), m_rawSqlEditorBuf.size(), "%s", formatted.c_str());
@@ -110,8 +108,7 @@ void Application::renderQueryTextToolbar(bool hasConnection, bool hasSql)
         ImGui::EndDisabled();
 
     ImGui::SameLine();
-    std::string copyDesignerBtnLabel = std::string(ICON_LC_COPY) + "  " + tr("sql_editor.btn_copy_designer") + "###CopyFromDesignerBtn";
-    if (ImGui::Button(copyDesignerBtnLabel.c_str(), ImVec2(215.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_COPY, tr("sql_editor.btn_copy_designer"), "###CopyFromDesignerBtn", ImVec2(215.0f, 28.0f)))
     {
         std::string compiled = compileVisualGraphToSelectQuery().toSQL();
         std::snprintf(m_rawSqlEditorBuf.data(), m_rawSqlEditorBuf.size(), "%s", compiled.c_str());
@@ -261,9 +258,7 @@ void Application::renderSqlAutocompletePopup(
 
             ImGui::PushID(idx);
             const char *icon = cand.isTableOrCte ? ICON_LC_DATABASE : ICON_LC_COLUMNS;
-            ImVec4 iconCol = cand.isTableOrCte ? ImVec4(0.35f, 0.75f, 1.0f, 1.0f) : ImVec4(0.45f, 0.85f, 0.55f, 1.0f);
-
-            ImGui::TextColored(iconCol, "%s", icon);
+            dizui::icons::drawGlyph(icon);
             ImGui::SameLine();
 
             if (ImGui::Selectable(cand.label.c_str(), isSel, ImGuiSelectableFlags_AllowDoubleClick) || (isSel && acceptCurrent))
@@ -528,8 +523,7 @@ void Application::renderCteStackToolbar(bool hasNodes, bool hasConnection)
         ImGui::BeginDisabled();
 
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.58f, 0.30f, 0.90f));
-    std::string runPipelineBtnLabel = std::string(ICON_LC_PLAY) + "  " + tr("cte_stack.btn_run_pipeline") + "###RunCtePipelineBtn";
-    if (ImGui::Button(runPipelineBtnLabel.c_str(), ImVec2(230.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_PLAY, tr("cte_stack.btn_run_pipeline"), "###RunCtePipelineBtn", ImVec2(230.0f, 28.0f)))
         executeRawSqlQuery(compileVisualGraphToSelectQuery().toSQL());
     ImGui::PopStyleColor();
 
@@ -539,8 +533,7 @@ void Application::renderCteStackToolbar(bool hasNodes, bool hasConnection)
     ImGui::SameLine();
     if (!hasNodes)
         ImGui::BeginDisabled();
-    std::string viewSqlBtnLabel = std::string(ICON_LC_FILE_TEXT) + "  " + tr("cte_stack.btn_view_sql") + "###ViewCteSqlBtn";
-    if (ImGui::Button(viewSqlBtnLabel.c_str(), ImVec2(185.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_FILE_TEXT, tr("cte_stack.btn_view_sql"), "###ViewCteSqlBtn", ImVec2(185.0f, 28.0f)))
     {
         std::string fullSql = compileVisualGraphToSelectQuery().toSQL();
         std::snprintf(m_rawSqlEditorBuf.data(), m_rawSqlEditorBuf.size(), "%s", fullSql.c_str());
@@ -721,7 +714,7 @@ void Application::renderCteStackStepCard(
     if (m_cteStackHorizontal && shortTitle.length() > 16)
         shortTitle = shortTitle.substr(0, 14) + "..";
 
-    ImGui::TextColored(headerCol, "%s %s", isCteStep ? ICON_LC_FILE_TEXT : ICON_LC_DATABASE, shortTitle.c_str());
+    dizui::icons::drawIconLabel(isCteStep ? ICON_LC_FILE_TEXT : ICON_LC_DATABASE, shortTitle.c_str(), headerCol);
     if (ImGui::IsItemHovered())
         ImGui::SetItemTooltip("%s : %s", isCteStep ? "CTE" : "Table", step.queryName.c_str());
 
@@ -729,7 +722,7 @@ void Application::renderCteStackStepCard(
     {
         ImGui::SameLine(cardWidth - 62.0f);
         ImGui::PushID(("eye_" + std::to_string(stepIdx)).c_str());
-        if (ImGui::SmallButton(ICON_LC_EYE))
+        if (dizui::icons::smallButton(ICON_LC_EYE, "###PreviewStep"))
             m_pendingCtePreviewName = step.queryName;
         ImGui::SetItemTooltip("%s '%s'", tr("cte_stack.preview_tooltip"), step.queryName.c_str());
         ImGui::PopID();
@@ -739,7 +732,7 @@ void Application::renderCteStackStepCard(
         if (!hasConnection)
             ImGui::BeginDisabled();
         ImGui::PushID(("play_" + std::to_string(stepIdx)).c_str());
-        if (ImGui::SmallButton(ICON_LC_PLAY))
+        if (dizui::icons::smallButton(ICON_LC_PLAY, "###RunStep"))
             executeRawSqlQuery(cteRef->sql);
         ImGui::SetItemTooltip("%s '%s'", tr("cte_stack.run_single_tooltip"), step.queryName.c_str());
         ImGui::PopID();
@@ -803,13 +796,13 @@ void Application::renderCteStackStepCard(
     {
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::SetCursorPosY(startTopY + (cardHeight * 0.5f) - 10.0f);
-        ImGui::TextColored(ImVec4(0.55f, 0.65f, 0.80f, 0.90f), "%s", ICON_LC_CHEVRON_RIGHT);
+        dizui::icons::drawGlyph(ICON_LC_CHEVRON_RIGHT);
         ImGui::SameLine(0.0f, 8.0f);
     }
     else
     {
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + leftMargin + (cardWidth * 0.5f) - 10.0f);
-        ImGui::TextColored(ImVec4(0.55f, 0.65f, 0.80f, 0.90f), "%s", ICON_LC_ARROW_DOWN);
+        dizui::icons::drawGlyph(ICON_LC_ARROW_DOWN);
     }
 }
 
@@ -830,8 +823,9 @@ void Application::renderCteStackFinalProjectionCard(float cardWidth, float leftM
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.8f);
     ImGui::BeginChild("FinalProjectionCard", ImVec2(projWidth, projHeight), true);
 
-    ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "%s  %s (%d)",
-                       ICON_LC_LAYERS, tr("cte_stack.final_proj_header"), static_cast<int>(m_projectionItems.size()));
+    dizui::icons::drawIconLabel(ICON_LC_LAYERS,
+        (std::string(tr("cte_stack.final_proj_header")) + " (" + std::to_string(m_projectionItems.size()) + ")").c_str(),
+        ImVec4(0.35f, 0.85f, 0.45f, 1.0f));
     ImGui::Separator();
 
     if (m_projectionItems.empty())
@@ -875,7 +869,7 @@ void Application::renderCteStackFinalProjectionCard(float cardWidth, float leftM
 
             ImGui::SameLine(projWidth - 34.0f);
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.35f, 0.35f, 1.0f));
-            if (ImGui::SmallButton(ICON_LC_TRASH))
+            if (dizui::icons::smallButton(ICON_LC_TRASH, "###RemoveProjection"))
                 projRemoveIdx = pIdx;
             ImGui::PopStyleColor();
             ImGui::PopID();

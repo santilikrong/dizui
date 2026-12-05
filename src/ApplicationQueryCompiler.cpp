@@ -5,6 +5,8 @@
 #include <imgui_node_editor.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <cctype>
+#include <iterator>
 #include <set>
 #include <sstream>
 
@@ -229,11 +231,118 @@ void Application::compileGraphJoins(cppsqlx::SelectQuery &query) const
     }
 }
 
+std::string Application::queryParameterPlaceholder(const std::string &name)
+{
+    auto it = std::find(m_compiledQueryParameterNames.begin(), m_compiledQueryParameterNames.end(), name);
+    if (it == m_compiledQueryParameterNames.end())
+    {
+        m_compiledQueryParameterNames.push_back(name);
+        it = std::prev(m_compiledQueryParameterNames.end());
+    }
+    return "$" + std::to_string(std::distance(m_compiledQueryParameterNames.begin(), it) + 1);
+}
+
+std::string Application::compileNamedParametersInExpression(const std::string &expression)
+{
+    std::string compiled;
+    compiled.reserve(expression.size());
+    bool inSingleQuote = false;
+    bool inDoubleQuote = false;
+    bool inLineComment = false;
+    bool inBlockComment = false;
+
+    for (size_t i = 0; i < expression.size(); ++i)
+    {
+        const char ch = expression[i];
+        const char next = i + 1 < expression.size() ? expression[i + 1] : '\0';
+
+        if (inLineComment)
+        {
+            compiled.push_back(ch);
+            if (ch == '\n') inLineComment = false;
+            continue;
+        }
+        if (inBlockComment)
+        {
+            compiled.push_back(ch);
+            if (ch == '*' && next == '/')
+            {
+                compiled.push_back(next);
+                ++i;
+                inBlockComment = false;
+            }
+            continue;
+        }
+        if (inSingleQuote)
+        {
+            compiled.push_back(ch);
+            if (ch == '\'' && next == '\'')
+            {
+                compiled.push_back(next);
+                ++i;
+            }
+            else if (ch == '\'')
+                inSingleQuote = false;
+            continue;
+        }
+        if (inDoubleQuote)
+        {
+            compiled.push_back(ch);
+            if (ch == '"' && next == '"')
+            {
+                compiled.push_back(next);
+                ++i;
+            }
+            else if (ch == '"')
+                inDoubleQuote = false;
+            continue;
+        }
+
+        if (ch == '-' && next == '-')
+        {
+            compiled += "--";
+            ++i;
+            inLineComment = true;
+        }
+        else if (ch == '/' && next == '*')
+        {
+            compiled += "/*";
+            ++i;
+            inBlockComment = true;
+        }
+        else if (ch == '\'')
+        {
+            compiled.push_back(ch);
+            inSingleQuote = true;
+        }
+        else if (ch == '"')
+        {
+            compiled.push_back(ch);
+            inDoubleQuote = true;
+        }
+        else if (ch == ':' && next != ':' && (i == 0 || expression[i - 1] != ':') &&
+                 (std::isalpha(static_cast<unsigned char>(next)) || next == '_'))
+        {
+            size_t end = i + 2;
+            while (end < expression.size() &&
+                   (std::isalnum(static_cast<unsigned char>(expression[end])) || expression[end] == '_'))
+                ++end;
+            compiled += queryParameterPlaceholder(expression.substr(i + 1, end - i - 1));
+            i = end - 1;
+        }
+        else
+        {
+            compiled.push_back(ch);
+        }
+    }
+    return compiled;
+}
+
 void Application::compileGraphWhereAndGroupBy(
     cppsqlx::SelectQuery &query,
     bool hasAggregate,
     const std::set<uintptr_t> &alreadyEmbeddedNodeIds,
-    const std::string &unionCteAlias) const
+    const std::string &unionCteAlias)
 {
     std::string combinedWhereSql;
 
@@ -243,9 +352,10 @@ void Application::compileGraphWhereAndGroupBy(
 
         if (pred.isCustomExpression && !pred.customSqlCondition.empty())
         {
-            singlePredSql = pred.customSqlCondition;
+            singlePredSql = compileNamedParametersInExpression(pred.customSqlCondition);
         }
-        else if (!pred.isCustomExpression && pred.connectedSrcPinId != 0 && !pred.value.empty())
+        else if (!pred.isCustomExpression && pred.connectedSrcPinId != 0 &&
+                 (pred.useParameter ? !pred.parameterName.empty() : !pred.value.empty()))
         {
             uintptr_t tableNodeId = pred.connectedSrcPinId / 1000;
             if (alreadyEmbeddedNodeIds.contains(tableNodeId))
@@ -270,7 +380,9 @@ void Application::compileGraphWhereAndGroupBy(
 
             std::string livePredColumn = prefix.empty() ? rawCol : (prefix + "." + rawCol);
             cppsqlx::SQLExpression colExpr = operator""_col(livePredColumn.c_str(), livePredColumn.length());
-            cppsqlx::SQLExpression valExpr = parseLiteralOrStringExpr(pred.value);
+            cppsqlx::SQLExpression valExpr = pred.useParameter
+                                                  ? cppsqlx::SQLExpression(queryParameterPlaceholder(pred.parameterName))
+                                                  : parseLiteralOrStringExpr(pred.value);
             singlePredSql = buildPredicateComparisonExpr(colExpr, pred.op, valExpr).toSQL();
         }
 
@@ -330,7 +442,8 @@ cppsqlx::SelectQuery Application::compileUnionGraphToSelectQuery()
         std::string nodeWhere;
         for (const auto &pred : m_visualQueryPredicates)
         {
-            if (pred.isCustomExpression || pred.connectedSrcPinId == 0 || pred.value.empty())
+            if (pred.isCustomExpression || pred.connectedSrcPinId == 0 ||
+                (pred.useParameter ? pred.parameterName.empty() : pred.value.empty()))
                 continue;
             if ((pred.connectedSrcPinId / 1000) != targetNodeId)
                 continue;
@@ -341,7 +454,9 @@ cppsqlx::SelectQuery Application::compileUnionGraphToSelectQuery()
 
             std::string fullCol = aliasPrefix.empty() ? colName : (aliasPrefix + "." + colName);
             cppsqlx::SQLExpression cExpr = operator""_col(fullCol.c_str(), fullCol.length());
-            cppsqlx::SQLExpression vExpr = parseLiteralOrStringExpr(pred.value);
+            cppsqlx::SQLExpression vExpr = pred.useParameter
+                                               ? cppsqlx::SQLExpression(queryParameterPlaceholder(pred.parameterName))
+                                               : parseLiteralOrStringExpr(pred.value);
             std::string singlePred = buildPredicateComparisonExpr(cExpr, pred.op, vExpr).toSQL();
 
             nodeWhere = nodeWhere.empty() ? singlePred : ("(" + nodeWhere + ") AND (" + singlePred + ")");
@@ -578,6 +693,7 @@ cppsqlx::SelectQuery Application::compileUnionGraphToSelectQuery()
 
 cppsqlx::SelectQuery Application::compileVisualGraphToSelectQuery()
 {
+    m_compiledQueryParameterNames.clear();
     cppsqlx::SelectQuery query;
     if (!m_activeProject || m_visualQueryNodes.empty())
     {
@@ -700,6 +816,8 @@ void Application::loadQueryIntoVisualDesigner(const SavedQuery &savedQuery)
             pred.op = static_cast<cppsqlx::SQLOperator>(pJson.value("op", 0));
             pred.value = pJson.value("value", "");
             pred.connectedSrcPinId = pJson.value("connectedSrcPinId", uintptr_t(0));
+            pred.useParameter = pJson.value("useParameter", false);
+            pred.parameterName = pJson.value("parameterName", "");
             pred.isCustomExpression = pJson.value("isCustomExpression", false);
             pred.customSqlCondition = pJson.value("customSqlCondition", "");
 
@@ -770,7 +888,7 @@ void Application::loadQueryIntoVisualDesigner(const SavedQuery &savedQuery)
     std::cout << "[dizui Info] Graphe visuel de '" << savedQuery.name << "' restauré." << std::endl;
 }
 
-void Application::executeVisualQuery(const std::string &sql)
+void Application::executeVisualQuery(const std::string &sql, const std::vector<std::string> &parameters)
 {
     m_queryResultRows.clear();
     m_executionError = "";
@@ -804,7 +922,7 @@ void Application::executeVisualQuery(const std::string &sql)
                     std::unique_ptr<cppsqlx::Statement> stmt = execConn.createStatement();
                     if (stmt)
                     {
-                        auto rowsRes = stmt->execute(sql);
+                        auto rowsRes = parameters.empty() ? stmt->execute(sql) : stmt->execute(sql, parameters);
                         if (rowsRes.has_value())
                         {
                             const auto &resultSet = rowsRes.value();
@@ -843,6 +961,7 @@ void Application::executeVisualQuery(const std::string &sql)
 
 std::string Application::compileVisualGraphToSQL()
 {
+    m_compiledQueryParameterNames.clear();
     if (m_visualQueryNodes.empty() || !m_activeProject)
     {
         return "";

@@ -1,6 +1,7 @@
 #include "Application.hpp"
 #include <Localization.hpp>
 #include "IconsLucide.hpp"
+#include "IconStyle.hpp"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <thread>
@@ -237,7 +238,7 @@ void Application::renderAiAssistantPanel()
     ImGui::Begin(panelTitle.c_str());
 
     // 1. Barre de configuration compacte en haut
-    ImGui::TextColored(ImVec4(0.55f, 0.45f, 0.95f, 1.0f), "%s  Ollama", ICON_LC_CPU);
+    dizui::icons::drawIconLabel(ICON_LC_CPU, "Ollama");
     ImGui::SameLine();
     ImGui::TextDisabled("%s", tr("ai.model_label"));
     ImGui::SameLine();
@@ -259,8 +260,7 @@ void Application::renderAiAssistantPanel()
     ImGui::Checkbox(activeSqlCheckLabel.c_str(), &m_aiIncludeActiveSqlContext);
 
     ImGui::SameLine();
-    std::string clearChatBtnLabel = std::string(ICON_LC_TRASH) + " " + tr("sql_editor.btn_clear") + "###ClearAiChatBtn";
-    if (ImGui::SmallButton(clearChatBtnLabel.c_str()))
+    if (dizui::icons::smallButton(ICON_LC_TRASH, "###ClearAiChatBtn"))
     {
         std::lock_guard<std::mutex> lock(m_aiChatMutex);
         m_aiChatHistory.clear();
@@ -307,15 +307,13 @@ void Application::renderAiAssistantPanel()
                 if (!msg.extractedSql.empty())
                 {
                     ImGui::Spacing();
-                    std::string copySqlLabel = std::string(ICON_LC_COPY) + "  " + tr("ai.btn_copy_sql") + "###CopyAiSqlBtn";
-                    if (ImGui::SmallButton(copySqlLabel.c_str()))
+                    if (dizui::icons::smallButton(ICON_LC_COPY, "###CopyAiSqlBtn"))
                     {
                         snprintf(m_rawSqlEditorBuf.data(), m_rawSqlEditorBuf.size(), "%s", msg.extractedSql.c_str());
                         addConsoleLog(tr("ai.log_sql_copied"), LogLevel::Info);
                     }
                     ImGui::SameLine();
-                    std::string runSqlLabel = std::string(ICON_LC_PLAY) + "  " + tr("ai.btn_run_sql") + "###RunAiSqlBtn";
-                    if (ImGui::SmallButton(runSqlLabel.c_str()))
+                    if (dizui::icons::smallButton(ICON_LC_PLAY, "###RunAiSqlBtn"))
                     {
                         snprintf(m_rawSqlEditorBuf.data(), m_rawSqlEditorBuf.size(), "%s", msg.extractedSql.c_str());
                         executeRawSqlQuery(msg.extractedSql);
@@ -328,8 +326,9 @@ void Application::renderAiAssistantPanel()
 
         if (m_isAiThinking.load())
         {
-            ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.25f, 1.0f), "%s  %s %s...",
-                               ICON_LC_LOADER, tr("ai.thinking_prefix"), m_aiModelNameBuf.data());
+            dizui::icons::drawIconLabel(ICON_LC_LOADER,
+                (std::string(tr("ai.thinking_prefix")) + " " + m_aiModelNameBuf.data() + "...").c_str(),
+                ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
         }
         if (m_aiScrollToBottom)
         {
@@ -373,8 +372,7 @@ void Application::renderAiAssistantPanel()
 
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.45f, 0.30f, 0.80f, 0.90f));
-    std::string sendBtnLabel = std::string(ICON_LC_SEND) + "  " + tr("ai.btn_send") + "###SendAiPromptBtn";
-    bool sendClicked = ImGui::Button(sendBtnLabel.c_str(), ImVec2(sendBtnWidth, inputBarHeight));
+    bool sendClicked = dizui::icons::button(ICON_LC_SEND, tr("ai.btn_send"), "###SendAiPromptBtn", ImVec2(sendBtnWidth, inputBarHeight));
     ImGui::PopStyleColor();
 
     if ((ctrlEnterPressed || sendClicked) && m_aiPromptBuf[0] != '\0')

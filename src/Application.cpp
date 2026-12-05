@@ -6,6 +6,7 @@
 #include <imgui_internal.h>
 #include <GLFW/glfw3.h>
 #include "IconsLucide.hpp"
+#include "IconStyle.hpp"
 #include <cppsqlx/task.hpp>
 #include <cppsqlx/job.hpp>
 #include <cppsqlx/workflow.hpp>
@@ -271,10 +272,10 @@ void Application::run()
 
 void Application::renderUI()
 {
+    renderMainMenuBar();
     renderStatusBar();
     renderMainDockSpace();
     handleGlobalShortcuts();
-    renderMainMenuBar();
 
     renderLeftSidebar();
     renderMainContentZone();
@@ -289,6 +290,14 @@ void Application::renderUI()
 void Application::renderMainDockSpace()
 {
     ImGuiViewport *viewport = ImGui::GetMainViewport();
+    ImVec4 workspaceEdge = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+    workspaceEdge.w = 1.0f;
+    ImGui::GetBackgroundDrawList(viewport)->AddRectFilled(
+        viewport->WorkPos,
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x,
+               viewport->WorkPos.y + ImGui::GetStyle().WindowPadding.y + 4.0f),
+        ImGui::GetColorU32(workspaceEdge));
+
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
     ImGui::SetNextWindowViewport(viewport->ID);
@@ -384,12 +393,12 @@ void Application::renderFileMenu()
     if (!ImGui::BeginMenu(tr("menu.file")))
         return;
 
-    if (ImGui::MenuItem((std::string(ICON_LC_FILE_PLUS) + "  " + tr("menu.new_project")).c_str(), "Ctrl+N"))
+    if (dizui::icons::menuItem(ICON_LC_FILE_PLUS, tr("menu.new_project"), "Ctrl+N"))
         createNewProject(tr("project.default_name"));
 
     ImGui::Separator();
 
-    if (ImGui::MenuItem((std::string(ICON_LC_FOLDER_OPEN) + "  " + tr("menu.open")).c_str(), "Ctrl+O"))
+    if (dizui::icons::menuItem(ICON_LC_FOLDER_OPEN, tr("menu.open"), "Ctrl+O"))
     {
         m_browserCurrentDir = !m_currentProjectFilePath.empty()
                                   ? std::filesystem::path(m_currentProjectFilePath).parent_path()
@@ -400,7 +409,7 @@ void Application::renderFileMenu()
 
     ImGui::Separator();
 
-    if (ImGui::MenuItem((std::string(ICON_LC_SAVE) + "  " + tr("menu.save")).c_str(), "Ctrl+S"))
+    if (dizui::icons::menuItem(ICON_LC_SAVE, tr("menu.save"), "Ctrl+S"))
     {
         if (!m_currentProjectFilePath.empty())
             saveProjectToFile(m_currentProjectFilePath);
@@ -408,7 +417,7 @@ void Application::renderFileMenu()
             m_showSaveProjectAsModal = true;
     }
 
-    if (ImGui::MenuItem((std::string(ICON_LC_SAVE) + "  " + tr("menu.save_as")).c_str(), "Ctrl+Shift+S"))
+    if (dizui::icons::menuItem(ICON_LC_SAVE, tr("menu.save_as"), "Ctrl+Shift+S"))
     {
         if (!m_currentProjectFilePath.empty())
         {
@@ -426,7 +435,7 @@ void Application::renderFileMenu()
 
     ImGui::Separator();
 
-    if (ImGui::MenuItem((std::string(ICON_LC_LOG_OUT) + "  " + tr("menu.quit")).c_str(), "Ctrl+Q"))
+    if (dizui::icons::menuItem(ICON_LC_LOG_OUT, tr("menu.quit"), "Ctrl+Q"))
     {
         if (GLFWwindow *currentWin = glfwGetCurrentContext())
             glfwSetWindowShouldClose(currentWin, GLFW_TRUE);
@@ -443,18 +452,18 @@ void Application::renderEditMenu()
     bool hasRawSql = (m_rawSqlEditorBuf[0] != '\0');
     bool hasVisualNodes = !m_visualQueryNodes.empty();
 
-    if (ImGui::MenuItem((std::string(ICON_LC_ALIGN_LEFT) + "  " + tr("edit_menu.format_sql")).c_str(), "Ctrl+Shift+F", false, hasRawSql))
+    if (dizui::icons::menuItem(ICON_LC_ALIGN_LEFT, tr("edit_menu.format_sql"), "Ctrl+Shift+F", false, hasRawSql))
         formatSqlEditorBuffer();
 
-    if (ImGui::MenuItem((std::string(ICON_LC_COPY) + "  " + tr("edit_menu.copy_compiled_sql")).c_str(), "Ctrl+Shift+C", false, hasVisualNodes))
+    if (dizui::icons::menuItem(ICON_LC_COPY, tr("edit_menu.copy_compiled_sql"), "Ctrl+Shift+C", false, hasVisualNodes))
         copyCompiledSqlToClipboard();
 
-    if (ImGui::MenuItem((std::string(ICON_LC_REFRESH_CW) + "  " + tr("edit_menu.sync_from_designer")).c_str(), "Ctrl+Shift+S", false, hasVisualNodes))
+    if (dizui::icons::menuItem(ICON_LC_REFRESH_CW, tr("edit_menu.sync_from_designer"), "Ctrl+Shift+S", false, hasVisualNodes))
         syncCompiledSqlToEditor();
 
     ImGui::Separator();
 
-    if (ImGui::MenuItem((std::string(ICON_LC_TRASH) + "  " + tr("edit_menu.clear_sql_editor")).c_str(), nullptr, false, hasRawSql))
+    if (dizui::icons::menuItem(ICON_LC_TRASH, tr("edit_menu.clear_sql_editor"), nullptr, false, hasRawSql))
     {
         m_rawSqlEditorBuf.fill('\0');
         addConsoleLog(tr("edit_menu.log_cleared"), LogLevel::Info);
@@ -468,7 +477,7 @@ void Application::renderViewMenu()
     if (!ImGui::BeginMenu(tr("menu.view")))
         return;
 
-    if (ImGui::MenuItem((std::string(ICON_LC_TERMINAL) + "  " + tr("menu.toggle_console")).c_str(), nullptr, m_showConsolePanel))
+    if (dizui::icons::menuItem(ICON_LC_TERMINAL, tr("menu.toggle_console"), nullptr, m_showConsolePanel))
     {
         m_showConsolePanel = !m_showConsolePanel;
         if (m_showConsolePanel)
@@ -498,7 +507,7 @@ void Application::renderHelpMenu()
     if (!ImGui::BeginMenu(tr("menu.help")))
         return;
 
-    if (ImGui::MenuItem((std::string(ICON_LC_INFO) + "  " + tr("menu.about")).c_str()))
+    if (dizui::icons::menuItem(ICON_LC_INFO, tr("menu.about")))
         m_showAboutModal = true;
 
     ImGui::EndMenu();
@@ -598,7 +607,7 @@ void Application::renderMainMenuBar()
     if (ImGui::BeginMainMenuBar())
     {
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s", ICON_LC_CPU);
+        ImGui::TextColored(dizui::icons::Niagara, "%s", ICON_LC_CPU);
         ImGui::Spacing();
 
         renderFileMenu();
@@ -700,6 +709,26 @@ void Application::applyTheme(AppTheme theme)
         break;
     }
 
+    // Keep foreground content crisp while letting the desktop show through UI surfaces.
+    auto reduceSurfaceOpacity = [&](ImGuiCol color, float opacity)
+    {
+        colors[color].w *= opacity;
+    };
+    for (ImGuiCol color : {ImGuiCol_WindowBg, ImGuiCol_ChildBg, ImGuiCol_PopupBg,
+                           ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive,
+                           ImGuiCol_TitleBg, ImGuiCol_TitleBgActive, ImGuiCol_TitleBgCollapsed,
+                           ImGuiCol_MenuBarBg, ImGuiCol_ScrollbarBg,
+                           ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive,
+                           ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive,
+                           ImGuiCol_Tab, ImGuiCol_TabHovered, ImGuiCol_TabSelected,
+                           ImGuiCol_TabDimmed, ImGuiCol_TabDimmedSelected,
+                           ImGuiCol_TableHeaderBg,
+                           ImGuiCol_TableRowBg, ImGuiCol_TableRowBgAlt,
+                           ImGuiCol_ModalWindowDimBg})
+        reduceSurfaceOpacity(color, 1.0f - m_backgroundTransparency);
+
+    canvasBg.w *= 1.0f - m_backgroundTransparency;
+
     auto applyNodeCanvasStyle = [&](ed::EditorContext *ctx)
     {
         if (!ctx)
@@ -735,7 +764,8 @@ void Application::renderActivityBar()
         else
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
 
-        if (ImGui::Button(icon, ImVec2(48, 48)))
+        const std::string iconId = "##ActivityIcon" + std::to_string(static_cast<int>(tabTarget));
+        if (dizui::icons::button(icon, "", iconId.c_str(), ImVec2(48, 48)))
             m_currentTab = tabTarget;
         ImGui::SetItemTooltip("%s", tooltip);
         ImGui::PopStyleColor();
@@ -768,8 +798,7 @@ void Application::renderMainContentZone()
 
     if (ImGui::BeginTabBar("DesignerTabBar", ImGuiTabBarFlags_None))
     {
-        std::string wfTab = std::string(ICON_LC_ACTIVITY) + "  " + tr("tab.workflow_designer") + "###TabWorkflow";
-        if (ImGui::BeginTabItem(wfTab.c_str()))
+        if (dizui::icons::beginTabItem(ICON_LC_ACTIVITY, tr("tab.workflow_designer"), "###TabWorkflow"))
         {
             if (ImGui::IsItemActivated())
             {
@@ -780,8 +809,7 @@ void Application::renderMainContentZone()
             ImGui::EndTabItem();
         }
 
-        std::string qvTab = std::string(ICON_LC_SEARCH) + "  " + tr("tab.query_visual_designer") + "###TabQueryVisual";
-        if (ImGui::BeginTabItem(qvTab.c_str()))
+        if (dizui::icons::beginTabItem(ICON_LC_SEARCH, tr("tab.query_visual_designer"), "###TabQueryVisual"))
         {
             isQueryVisualActive = true;
             if (ImGui::IsItemActivated())
@@ -790,8 +818,7 @@ void Application::renderMainContentZone()
             ImGui::EndTabItem();
         }
 
-        std::string qtTab = std::string(ICON_LC_BOX) + "  " + tr("tab.query_text_editor") + "###TabQueryText";
-        if (ImGui::BeginTabItem(qtTab.c_str()))
+        if (dizui::icons::beginTabItem(ICON_LC_BOX, tr("tab.query_text_editor"), "###TabQueryText"))
         {
             isQueryVisualActive = true;
             if (ImGui::IsItemActivated())
@@ -800,8 +827,7 @@ void Application::renderMainContentZone()
             ImGui::EndTabItem();
         }
 
-        std::string cteTab = std::string(ICON_LC_LAYERS) + "  " + tr("tab.cte_pipeline") + "###TabCtePipeline";
-        if (ImGui::BeginTabItem(cteTab.c_str()))
+        if (dizui::icons::beginTabItem(ICON_LC_LAYERS, tr("tab.cte_pipeline"), "###TabCtePipeline"))
         {
             isQueryVisualActive = true;
             if (ImGui::IsItemActivated())
@@ -895,7 +921,7 @@ void Application::renderReverseTablesPanel(cppsqlx::DatabaseMetadata &metaDiscov
     ImGui::Spacing();
 
     std::string tablesNodeLabel = std::string(tr("reverse.tables_node")) + "###ReverseTablesNode";
-    if (ImGui::TreeNodeEx(tablesNodeLabel.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+    if (dizui::icons::treeNodeEx(tablesNodeLabel.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
     {
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(filteredTables.size()));
@@ -1142,7 +1168,7 @@ void Application::renderTaskStepBuilderPanel(float panelWidth, float panelHeight
     if (!isStepValid)
         ImGui::BeginDisabled();
 
-    if (ImGui::Button((std::string(ICON_LC_PLUS_CIRCLE) + "  " + tr("task.btn_add_step")).c_str(), ImVec2(-1.0f, 30.0f)))
+    if (dizui::icons::button(ICON_LC_PLUS_CIRCLE, tr("task.btn_add_step"), "###AddTaskStep", ImVec2(-1.0f, 30.0f)))
     {
         cppsqlx::UnitSelect currentUnit;
         currentUnit.name = m_newTaskStepNameBuf;
@@ -1152,6 +1178,7 @@ void Application::renderTaskStepBuilderPanel(float panelWidth, float panelHeight
         if (m_selectedQueryIndexForTask >= 0 && m_selectedQueryIndexForTask < static_cast<int>(m_savedQueries.size()))
         {
             const auto &selectedQuery = m_savedQueries[m_selectedQueryIndexForTask];
+            currentUnit.parameterVariables = selectedQuery.parameterNames;
             if (!selectedQuery.compiledSelectJson.is_null() && !selectedQuery.compiledSelectJson.empty())
             {
                 if (auto selRes = cppsqlx::SelectQuery::fromJSON(selectedQuery.compiledSelectJson); selRes.has_value())
@@ -1232,7 +1259,7 @@ void Application::renderCreateTaskModal()
     if (!ImGui::BeginPopupModal(modalTitle.c_str(), &m_showCreateTaskModal, ImGuiWindowFlags_None))
         return;
 
-    ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s  %s", ICON_LC_ACTIVITY, tr("task.modal_subtitle"));
+    dizui::icons::drawIconLabel(ICON_LC_ACTIVITY, tr("task.modal_subtitle"), ImVec4(0.3f, 0.75f, 1.0f, 1.0f));
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -1312,19 +1339,21 @@ bool Application::renderProjectDirectoryList(const char *childId, float listHeig
 
     for (const auto &dir : dirs)
     {
-        std::string label = std::string(ICON_LC_FOLDER_OPEN) + "  " + dir.path().filename().string();
-        if (ImGui::Selectable(label.c_str(), false))
+        std::string label = dir.path().filename().string();
+        const std::string rowId = "###FolderRow" + label;
+        if (dizui::icons::selectable(ICON_LC_FOLDER_OPEN, label.c_str(), rowId.c_str()))
             m_browserCurrentDir = dir.path();
     }
 
     for (const auto &file : files)
     {
         std::string fname = file.path().filename().string();
-        std::string label = std::string(ICON_LC_BOX) + "  " + fname;
+        std::string label = fname;
+        const std::string rowId = "###ProjectFileRow" + fname;
         bool isSelected = (fname == std::string(m_projectFileNameBuf));
         ImGuiSelectableFlags flags = allowDoubleClickOpen ? ImGuiSelectableFlags_AllowDoubleClick : ImGuiSelectableFlags_None;
 
-        if (ImGui::Selectable(label.c_str(), isSelected, flags))
+        if (dizui::icons::selectable(ICON_LC_BOX, label.c_str(), rowId.c_str(), isSelected, flags))
         {
             copyStringToBuffer(m_projectFileNameBuf, fname);
             if (allowDoubleClickOpen && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
@@ -1352,7 +1381,7 @@ void Application::renderSaveProjectAsModal()
     if (!ImGui::BeginPopupModal(modalTitle.c_str(), &m_showSaveProjectAsModal, ImGuiWindowFlags_None))
         return;
 
-    ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s  %s", ICON_LC_FOLDER_OPEN, tr("save_as.subtitle"));
+    dizui::icons::drawIconLabel(ICON_LC_FOLDER_OPEN, tr("save_as.subtitle"), ImVec4(0.3f, 0.75f, 1.0f, 1.0f));
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -1362,7 +1391,7 @@ void Application::renderSaveProjectAsModal()
             m_browserCurrentDir = m_browserCurrentDir.parent_path();
     }
     ImGui::SameLine();
-    if (ImGui::Button((std::string(ICON_LC_PLUS_CIRCLE) + " " + tr("browser.new_folder")).c_str()))
+    if (dizui::icons::button(ICON_LC_PLUS_CIRCLE, tr("browser.new_folder"), "###BrowserNewFolder", ImVec2(0.0f, 0.0f)))
     {
         m_showNewFolderInput = !m_showNewFolderInput;
         std::memset(m_newFolderNameBuf, 0, sizeof(m_newFolderNameBuf));
@@ -1454,7 +1483,7 @@ void Application::renderOpenProjectModal()
     if (!ImGui::BeginPopupModal(modalTitle.c_str(), &m_showOpenProjectModal, ImGuiWindowFlags_None))
         return;
 
-    ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s  %s", ICON_LC_FOLDER_OPEN, tr("open_project.subtitle"));
+    dizui::icons::drawIconLabel(ICON_LC_FOLDER_OPEN, tr("open_project.subtitle"), ImVec4(0.3f, 0.75f, 1.0f, 1.0f));
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -1587,23 +1616,20 @@ void Application::renderStatusBar()
     {
         if (ImGui::BeginMenuBar())
         {
-            ImGui::TextDisabled("%s %s : %s | %s : %s | %s : %d %s",
-                                ICON_LC_ACTIVITY,
-                                tr("status.connected_tool"),
+            dizui::icons::drawDisabledIconLabel(ICON_LC_ACTIVITY, tr("status.connected_tool"));
+            ImGui::SameLine();
+            ImGui::TextDisabled(": %s | %s : %s | %s : %d %s",
                                 m_selectedGateway.empty() ? tr("status.none") : m_selectedGateway.c_str(),
                                 tr("status.environment"),
                                 m_selectedContext.empty() ? tr("status.none") : m_selectedContext.c_str(),
-                                tr("status.graph"),
-                                static_cast<int>(m_visualQueryNodes.size()),
-                                tr("status.active_nodes"));
+                                tr("status.graph"), static_cast<int>(m_visualQueryNodes.size()), tr("status.active_nodes"));
 
             float checkWidth = 115.0f;
             float avail = ImGui::GetContentRegionAvail().x;
             if (avail > checkWidth)
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - checkWidth);
 
-            std::string consoleCheckLabel = std::string(ICON_LC_TERMINAL) + " " + tr("status.console") + "###StatusBarConsoleCheck";
-            if (ImGui::Checkbox(consoleCheckLabel.c_str(), &m_showConsolePanel) && m_showConsolePanel)
+            if (dizui::icons::checkbox(ICON_LC_TERMINAL, tr("status.console"), "###StatusBarConsoleCheck", &m_showConsolePanel) && m_showConsolePanel)
                 ImGui::SetWindowFocus("Console & Journaux d'Exécution###ConsoleBottomPanel");
 
             ImGui::EndMenuBar();
@@ -1623,8 +1649,9 @@ void Application::renderPhysicalConnectionModal()
     if (!ImGui::BeginPopupModal(physModalTitle.c_str(), &m_showPhysConnModal, ImGuiWindowFlags_NoResize))
         return;
 
-    ImGui::TextColored(ImVec4(0.35f, 0.75f, 1.0f, 1.0f), "%s  %s", ICON_LC_SERVER,
-                       m_isEditingPhysConn ? tr("conn.phys_edit_subtitle") : tr("conn.phys_new_subtitle"));
+    dizui::icons::drawIconLabel(ICON_LC_SERVER,
+                                m_isEditingPhysConn ? tr("conn.phys_edit_subtitle") : tr("conn.phys_new_subtitle"),
+                                ImVec4(0.35f, 0.75f, 1.0f, 1.0f));
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -1678,7 +1705,7 @@ void Application::renderPhysicalConnectionModal()
     ImGui::InputText("##PhysPass", m_physConnPassBuf, IM_ARRAYSIZE(m_physConnPassBuf), ImGuiInputTextFlags_Password);
     ImGui::Spacing();
 
-    if (ImGui::Button((std::string(ICON_LC_PLAY) + "  " + tr("conn.btn_test")).c_str()))
+    if (dizui::icons::button(ICON_LC_PLAY, tr("conn.btn_test"), "###TestConnection", ImVec2(0.0f, 0.0f)))
     {
         std::string connStr = "dbname=" + std::string(m_physConnDbNameBuf) +
                               " user=" + std::string(m_physConnUserBuf) +
@@ -1765,8 +1792,9 @@ void Application::renderLogicalConnectionModal()
     if (!ImGui::BeginPopupModal(logModalTitle.c_str(), &m_showLogConnModal, ImGuiWindowFlags_NoResize))
         return;
 
-    ImGui::TextColored(ImVec4(0.35f, 0.75f, 1.0f, 1.0f), "%s  %s", ICON_LC_GIT_BRANCH,
-                       m_isEditingLogConn ? tr("conn.log_edit_subtitle") : tr("conn.log_new_subtitle"));
+    dizui::icons::drawIconLabel(ICON_LC_GIT_BRANCH,
+                                m_isEditingLogConn ? tr("conn.log_edit_subtitle") : tr("conn.log_new_subtitle"),
+                                ImVec4(0.35f, 0.75f, 1.0f, 1.0f));
     ImGui::Separator();
     ImGui::Spacing();
 

@@ -1,6 +1,7 @@
 #include "Application.hpp"
 #include <Localization.hpp>
 #include "IconsLucide.hpp"
+#include "IconStyle.hpp"
 #include <cppsqlx/task.hpp>
 #include <cppsqlx/job.hpp>
 #include <cppsqlx/workflow.hpp>
@@ -12,12 +13,63 @@
 #include <cstdio>
 #include <thread>
 #include <chrono>
+#include <stdexcept>
 
 namespace ed = ax::NodeEditor;
+
+namespace
+{
+std::vector<std::string> workflowForEachValues(const char *text)
+{
+    std::vector<std::string> values;
+    std::string input(text);
+    size_t start = 0;
+    while (start < input.size())
+    {
+        const size_t end = input.find('\n', start);
+        std::string value = input.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (!value.empty() && value.back() == '\r')
+            value.pop_back();
+        if (!value.empty())
+            values.push_back(std::move(value));
+        if (end == std::string::npos)
+            break;
+        start = end + 1;
+    }
+    return values;
+}
+
+bool workflowForEachInputIsValid(bool enabled, const char *variable, const char *valuesText)
+{
+    if (!enabled)
+        return true;
+    const auto values = workflowForEachValues(valuesText);
+    return variable[0] != '\0' && values.size() <= 1000;
+}
+}
 
 void Application::renderWorkflowEditor()
 {
     renderWorkflowToolbar();
+    ImGui::BeginChild("WorkflowForEachSettings", ImVec2(-1.0f, m_workflowForEachEnabled ? 126.0f : 34.0f), false);
+    ImGui::Checkbox(tr("wf_foreach.enabled"), &m_workflowForEachEnabled);
+    if (m_workflowForEachEnabled)
+    {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::InputText(tr("wf_foreach.variable"), m_workflowForEachVariableBuf, IM_ARRAYSIZE(m_workflowForEachVariableBuf));
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", tr("wf_foreach.values_hint"));
+        ImGui::InputTextMultiline("##WorkflowForEachValues", m_workflowForEachValuesBuf, IM_ARRAYSIZE(m_workflowForEachValuesBuf), ImVec2(-1.0f, 72.0f));
+        const auto values = workflowForEachValues(m_workflowForEachValuesBuf);
+        if (m_workflowForEachVariableBuf[0] == '\0')
+            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s", tr("wf_foreach.variable_required"));
+        else if (values.size() > 1000)
+            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s", tr("wf_foreach.too_many_values"));
+        else
+            ImGui::TextDisabled("%s: %zu", tr("wf_foreach.value_count"), values.size());
+    }
+    ImGui::EndChild();
     ImGui::Separator();
     renderWorkflowCanvas();
     renderWorkflowModals();
@@ -28,7 +80,7 @@ void Application::renderWorkflowToolbar()
     ImGui::BeginChild("WorkflowHeaderBandeau", ImVec2(-1.0f, 45.0f), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
     ImGui::SetCursorPosY((45.0f - ImGui::GetTextLineHeight()) * 0.5f);
-    ImGui::TextDisabled("%s  %s :", ICON_LC_ACTIVITY, tr("wf_toolbar.label"));
+    dizui::icons::drawDisabledIconLabel(ICON_LC_ACTIVITY, tr("wf_toolbar.label"));
 
     ImGui::SameLine();
     ImGui::SetCursorPosY((45.0f - ImGui::GetFrameHeight()) * 0.5f);
@@ -48,7 +100,7 @@ void Application::renderWorkflowToolbar()
     // BOUTON 0 : Recentrer la vue
     ImGui::SetCursorPosX(actions_x);
     ImGui::SetCursorPosY(target_buttons_y);
-    if (ImGui::Button(ICON_LC_MAXIMIZE_2, ImVec2(32.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_MAXIMIZE_2, "", "###WorkflowRecenter", ImVec2(32.0f, 28.0f)))
     {
         ed::SetCurrentEditor(m_workflowContext);
         ed::NavigateToContent();
@@ -59,9 +111,12 @@ void Application::renderWorkflowToolbar()
     // BOUTON 1 : Visualiser le JSON
     ImGui::SameLine();
     ImGui::SetCursorPosY(target_buttons_y);
-    if (ImGui::Button(ICON_LC_SEARCH, ImVec2(32.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_SEARCH, "", "###WorkflowPreview", ImVec2(32.0f, 28.0f)))
     {
-        m_compiledWorkflowJson = compileWorkflowToJSON(std::string(m_activeWorkflowNameBuf));
+        if (workflowForEachInputIsValid(m_workflowForEachEnabled, m_workflowForEachVariableBuf, m_workflowForEachValuesBuf))
+            m_compiledWorkflowJson = compileWorkflowToJSON(std::string(m_activeWorkflowNameBuf));
+        else
+            m_compiledWorkflowJson = tr("wf_foreach.invalid_settings");
         m_showWorkflowJsonModal = true;
     }
     ImGui::SetItemTooltip("%s", tr("wf_toolbar.view_json_tooltip"));
@@ -69,7 +124,7 @@ void Application::renderWorkflowToolbar()
     // BOUTON 2 : Ajouter au Projet
     ImGui::SameLine();
     ImGui::SetCursorPosY(target_buttons_y);
-    if (ImGui::Button(ICON_LC_PLUS_CIRCLE, ImVec2(32.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_PLUS_CIRCLE, "", "###WorkflowSave", ImVec2(32.0f, 28.0f)))
     {
         strncpy(m_saveWorkflowNameBuf, m_activeWorkflowNameBuf, sizeof(m_saveWorkflowNameBuf) - 1);
         strncpy(m_saveWorkflowDescBuf, m_activeWorkflowDescBuf, sizeof(m_saveWorkflowDescBuf) - 1);
@@ -80,7 +135,7 @@ void Application::renderWorkflowToolbar()
     // BOUTON 3 : Effacer le canevas
     ImGui::SameLine();
     ImGui::SetCursorPosY(target_buttons_y);
-    if (ImGui::Button(ICON_LC_TRASH, ImVec2(32.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_TRASH, "", "###WorkflowClear", ImVec2(32.0f, 28.0f)))
     {
         m_workflowNodes.clear();
         m_workflowLinks.clear();
@@ -94,19 +149,20 @@ void Application::renderWorkflowToolbar()
     ImGui::SameLine();
     ImGui::SetCursorPosY(target_buttons_y);
     bool isRunning = m_isWorkflowRunning.load();
-    if (isRunning)
+    const bool loopSettingsValid = workflowForEachInputIsValid(m_workflowForEachEnabled, m_workflowForEachVariableBuf, m_workflowForEachValuesBuf);
+    if (isRunning || !loopSettingsValid)
         ImGui::BeginDisabled();
 
-    if (ImGui::Button(ICON_LC_PLAY, ImVec2(32.0f, 28.0f)))
+    if (dizui::icons::button(ICON_LC_PLAY, "", "###WorkflowRun", ImVec2(32.0f, 28.0f)))
     {
         if (!m_workflowNodes.empty())
         {
             m_showRunWorkflowModal = true;
         }
     }
-    if (isRunning)
+    if (isRunning || !loopSettingsValid)
         ImGui::EndDisabled();
-    ImGui::SetItemTooltip("%s", isRunning ? tr("wf_toolbar.running_tooltip") : tr("wf_toolbar.run_tooltip"));
+    ImGui::SetItemTooltip("%s", isRunning ? tr("wf_toolbar.running_tooltip") : (!loopSettingsValid ? tr("wf_foreach.invalid_settings") : tr("wf_toolbar.run_tooltip")));
 
     ImGui::PopStyleVar(1);
     ImGui::PopStyleColor(4);
@@ -230,7 +286,7 @@ void Application::renderWorkflowCanvas()
         ImGui::BeginGroup();
 
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12.0f);
-        ImGui::TextColored(statusTextColor, "%s  %s", ICON_LC_ACTIVITY, statusTag);
+        dizui::icons::drawIconLabel(ICON_LC_ACTIVITY, statusTag, statusTextColor);
 
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12.0f);
         ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 0.85f), "%s", node.taskName.c_str());
@@ -281,7 +337,9 @@ void Application::renderWorkflowCanvas()
 
             ImGui::Spacing();
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12.0f);
-            ImGui::TextColored(progressColor, "%s  %d / %d (%d%%)", stepIcon, stepCur, stepTot, percent);
+            dizui::icons::drawIconLabel(stepIcon,
+                                        (std::to_string(stepCur) + " / " + std::to_string(stepTot) + " (" + std::to_string(percent) + "%)").c_str(),
+                                        progressColor);
         }
 
         ImGui::Spacing();
@@ -405,7 +463,7 @@ void Application::renderWorkflowModals()
     ImGui::SetNextWindowSizeConstraints(ImVec2(450.0f, 250.0f), ImVec2(1600.0f, 900.0f));
     if (ImGui::BeginPopupModal(wfJsonModalTitle.c_str(), &m_showWorkflowJsonModal, ImGuiWindowFlags_None))
     {
-        ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s  %s", ICON_LC_BOX, tr("wf_modal.json_subtitle"));
+        dizui::icons::drawIconLabel(ICON_LC_BOX, tr("wf_modal.json_subtitle"), ImVec4(0.3f, 0.75f, 1.0f, 1.0f));
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -436,7 +494,7 @@ void Application::renderWorkflowModals()
     ImGui::SetNextWindowSize(ImVec2(460.0f, 240.0f), ImGuiCond_Once);
     if (ImGui::BeginPopupModal(saveWfModalTitle.c_str(), &m_showSaveWorkflowModal, ImGuiWindowFlags_NoResize))
     {
-        ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s  %s", ICON_LC_FOLDER_OPEN, tr("wf_modal.save_subtitle"));
+        dizui::icons::drawIconLabel(ICON_LC_FOLDER_OPEN, tr("wf_modal.save_subtitle"), ImVec4(0.3f, 0.75f, 1.0f, 1.0f));
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -461,6 +519,9 @@ void Application::renderWorkflowModals()
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
+        const bool loopSettingsValid = workflowForEachInputIsValid(m_workflowForEachEnabled, m_workflowForEachVariableBuf, m_workflowForEachValuesBuf);
+        if (!loopSettingsValid)
+            ImGui::BeginDisabled();
         if (ImGui::Button(tr("btn.save"), ImVec2(120.0f, 0.0f)))
         {
             if (strlen(m_saveWorkflowNameBuf) > 0)
@@ -509,6 +570,8 @@ void Application::renderWorkflowModals()
                 ImGui::CloseCurrentPopup();
             }
         }
+        if (!loopSettingsValid)
+            ImGui::EndDisabled();
         ImGui::EndPopup();
     }
     // MODALE 3 : PARAMÈTRES D'EXÉCUTION DU WORKFLOW
@@ -519,7 +582,7 @@ void Application::renderWorkflowModals()
     ImGui::SetNextWindowSize(ImVec2(450.0f, 230.0f), ImGuiCond_Once);
     if (ImGui::BeginPopupModal(runWfModalTitle.c_str(), &m_showRunWorkflowModal, ImGuiWindowFlags_NoResize))
     {
-        ImGui::TextColored(ImVec4(0.3f, 0.85f, 0.45f, 1.0f), "%s  %s", ICON_LC_PLAY, tr("wf_modal.run_subtitle"));
+        dizui::icons::drawIconLabel(ICON_LC_PLAY, tr("wf_modal.run_subtitle"), ImVec4(0.3f, 0.85f, 0.45f, 1.0f));
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -609,6 +672,14 @@ std::string Application::compileWorkflowToJSON(const std::string &workflowName)
     ctx.description_ = std::string(m_activeWorkflowDescBuf);
     workflow.setContext(std::move(ctx));
 
+    if (m_workflowForEachEnabled)
+    {
+        auto values = workflowForEachValues(m_workflowForEachValuesBuf);
+        auto loopResult = workflow.setForEach(m_workflowForEachVariableBuf, std::move(values));
+        if (!loopResult)
+            throw std::runtime_error(loopResult.error());
+    }
+
     std::map<uintptr_t, std::shared_ptr<cppsqlx::Job>> nodeIdToJobMap;
 
     // 1. Création des Jobs avec leurs coordonnées et leur Task associée
@@ -659,6 +730,12 @@ void Application::launchWorkflowExecutionAsync(const std::string &logicalConnNam
 {
     if (m_isWorkflowRunning.load() || !m_activeProject)
         return;
+
+    if (!workflowForEachInputIsValid(m_workflowForEachEnabled, m_workflowForEachVariableBuf, m_workflowForEachValuesBuf))
+    {
+        addConsoleLog(tr("wf_foreach.invalid_settings"), LogLevel::Error);
+        return;
+    }
 
     // 1. Récupération et assainissement de la passerelle logique
     auto &gateways = m_activeProject->logicalConnections();
@@ -845,6 +922,35 @@ void Application::loadWorkflowIntoVisualDesigner(const SavedWorkflow &savedWorkf
     strncpy(m_activeWorkflowDescBuf, savedWorkflow.description.c_str(), sizeof(m_activeWorkflowDescBuf) - 1);
     m_activeWorkflowDescBuf[sizeof(m_activeWorkflowDescBuf) - 1] = '\0';
 
+    m_workflowForEachEnabled = false;
+    m_workflowForEachVariableBuf[0] = '\0';
+    m_workflowForEachValuesBuf[0] = '\0';
+    try
+    {
+        const auto workflowJson = nlohmann::json::parse(savedWorkflow.jsonPreview);
+        const auto &workflowData = workflowJson.contains("workflow") ? workflowJson.at("workflow") : workflowJson;
+        if (workflowData.contains("for_each"))
+        {
+            const auto &loop = workflowData.at("for_each");
+            m_workflowForEachEnabled = true;
+            const std::string variable = loop.value("variable", "");
+            strncpy(m_workflowForEachVariableBuf, variable.c_str(), sizeof(m_workflowForEachVariableBuf) - 1);
+            std::string values;
+            if (loop.contains("values") && loop.at("values").is_array())
+                for (const auto &value : loop.at("values"))
+                    if (value.is_string())
+                    {
+                        if (!values.empty()) values.push_back('\n');
+                        values += value.get<std::string>();
+                    }
+            strncpy(m_workflowForEachValuesBuf, values.c_str(), sizeof(m_workflowForEachValuesBuf) - 1);
+        }
+    }
+    catch (const std::exception &)
+    {
+        // Keep legacy or malformed workflow previews loadable without loop settings.
+    }
+
     if (!savedWorkflow.visualState.is_null() && !savedWorkflow.visualState.empty())
     {
         const auto &vs = savedWorkflow.visualState;
@@ -923,8 +1029,7 @@ void Application::renderConsolePanel()
         }
 
         // Barre d'outils supérieure de la console
-        std::string clearBtnLabel = std::string(ICON_LC_TRASH) + "  " + tr("sql_editor.btn_clear") + "###ClearConsoleBtn";
-        if (ImGui::SmallButton(clearBtnLabel.c_str()))
+        if (dizui::icons::smallButton(ICON_LC_TRASH, "###ClearConsoleBtn"))
         {
             std::lock_guard<std::mutex> lock(m_consoleMutex);
             m_consoleLogs.clear();

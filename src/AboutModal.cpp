@@ -1,6 +1,7 @@
 #include "AboutModal.hpp"
 #include "Localization.hpp"
 #include "IconsLucide.hpp"
+#include "IconStyle.hpp"
 #include "imgui.h"
 #include <string>
 
@@ -20,7 +21,7 @@ namespace dizui::ui
         if (ImGui::BeginPopupModal(aboutModalTitle.c_str(), &showAboutModal, ImGuiWindowFlags_NoResize))
         {
             // ... dans renderAboutModal() ...
-            ImGui::TextColored(ImVec4(0.35f, 0.75f, 1.0f, 1.0f), "%s  dizui Studio", ICON_LC_BLOCKS);
+            dizui::icons::drawIconLabel(ICON_LC_BLOCKS, "dizui Studio");
             ImGui::SameLine();
             ImGui::TextDisabled("%s %s", tr("about.version_label"), DIZUI_VERSION);
 

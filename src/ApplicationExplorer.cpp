@@ -2,6 +2,7 @@
 #include <Localization.hpp>
 #include <SqlEditorHelpers.hpp>
 #include "IconsLucide.hpp"
+#include "IconStyle.hpp"
 #include <imgui_internal.h>
 #include <algorithm>
 #include <array>
@@ -30,7 +31,7 @@ namespace
 
         ImVec2 iconPos(bb.Min.x + padding.x, bb.Min.y + padding.y);
         iconPos.y += (lineHeight - iconSize) * 0.5f;
-        window->DrawList->AddText(font, iconSize, iconPos, ImGui::GetColorU32(ImGuiCol_Text), icon);
+        window->DrawList->AddText(font, iconSize, iconPos, ImGui::GetColorU32(dizui::icons::Niagara), icon);
 
         ImGui::SameLine(0.0f, g.Style.ItemSpacing.x);
         float currentY = ImGui::GetCursorPosY();
@@ -144,9 +145,8 @@ void Application::renderExplorerProjectSection()
     if (!m_activeProject)
         return;
 
-    std::string projectRootLabel = std::string(ICON_LC_LAYOUT_GRID) + "  " + m_activeProject->name() + "###ProjectRootNode";
     ImGui::SetNextItemOpen(true, ImGuiCond_Once);
-    if (!ImGui::TreeNode(projectRootLabel.c_str()))
+    if (!dizui::icons::treeNode(ICON_LC_LAYOUT_GRID, m_activeProject->name().c_str(), "###ProjectRootNode"))
         return;
 
     drawLargeIconText(ICON_LC_FOLDER_OPEN, (std::string(tr("explorer.path_label")) + " : " + m_activeProject->path()).c_str(), 14.0f);
@@ -169,11 +169,11 @@ void Application::renderExplorerPhysicalConnections()
 {
     ImGui::PushID("PhysConnsRoot");
     std::string physRootLabel = std::string(tr("explorer.phys_conns_root")) + "###PhysConnsTree";
-    bool physOpen = ImGui::TreeNode(physRootLabel.c_str());
+    bool physOpen = dizui::icons::treeNode(physRootLabel.c_str());
 
     if (ImGui::BeginPopupContextItem("PhysConnsRootContext", ImGuiPopupFlags_MouseButtonRight))
     {
-        if (ImGui::Selectable((std::string(ICON_LC_PLUS_CIRCLE) + "  " + tr("explorer.ctx_create_phys")).c_str()))
+        if (dizui::icons::selectable(ICON_LC_PLUS_CIRCLE, tr("explorer.ctx_create_phys"), "###CreatePhysConn"))
         {
             m_isEditingPhysConn = false;
             m_originalPhysConnName.clear();
@@ -195,8 +195,8 @@ void Application::renderExplorerPhysicalConnections()
         for (const auto &[name, physConn] : m_activeProject->physicalConnections())
         {
             ImGui::PushID(name.c_str());
-            std::string rowLabel = std::string(ICON_LC_SERVER) + "  " + name + " (" + physConn.dbname_ + ")";
-            ImGui::Selectable(rowLabel.c_str(), false);
+            std::string rowLabel = name + " (" + physConn.dbname_ + ")";
+            dizui::icons::selectable(ICON_LC_SERVER, rowLabel.c_str(), "###PhysicalConnectionRow");
 
             if (ImGui::BeginPopupContextItem("PhysConnItemContext", ImGuiPopupFlags_MouseButtonRight))
             {
@@ -255,12 +255,11 @@ void Application::renderExplorerLogicalConnections()
 {
     ImGui::PushID("LogConnsRoot");
     std::string logRootLabel = std::string(tr("explorer.log_conns_root")) + "###LogConnsTree";
-    bool logOpen = ImGui::TreeNode(logRootLabel.c_str());
+    bool logOpen = dizui::icons::treeNode(logRootLabel.c_str());
 
     if (ImGui::BeginPopupContextItem("LogConnsRootContext", ImGuiPopupFlags_MouseButtonRight))
     {
-        std::string createLogLabel = std::string(ICON_LC_PLUS_CIRCLE) + "  " + tr("explorer.ctx_create_log") + "###CreateLogConnItem";
-        if (ImGui::MenuItem(createLogLabel.c_str()))
+        if (dizui::icons::menuItem(ICON_LC_PLUS_CIRCLE, tr("explorer.ctx_create_log"), "###CreateLogConnItem"))
         {
             m_isEditingLogConn = false;
             m_originalLogConnName.clear();
@@ -279,7 +278,7 @@ void Application::renderExplorerLogicalConnections()
         for (const auto &[name, logConn] : m_activeProject->logicalConnections())
         {
             ImGui::PushID(name.c_str());
-            bool gwNodeOpen = ImGui::TreeNode(name.c_str());
+            bool gwNodeOpen = dizui::icons::treeNode(name.c_str());
 
             if (ImGui::BeginPopupContextItem("LogConnItemContext", ImGuiPopupFlags_MouseButtonRight))
             {
@@ -314,7 +313,7 @@ void Application::renderExplorerLogicalConnections()
             {
                 for (const auto &[envName, physConn] : logConn.environments())
                 {
-                    if (ImGui::TreeNode(envName.c_str()))
+                    if (dizui::icons::treeNode(envName.c_str()))
                     {
                         drawLargeIconText(ICON_LC_SERVER, (std::string(tr("explorer.cluster_label")) + " : " + physConn.name_).c_str(), 12.0f);
                         drawLargeIconText(ICON_LC_DATABASE, (std::string(tr("explorer.db_label")) + " : " + physConn.dbname_).c_str(), 12.0f);
@@ -344,11 +343,11 @@ void Application::renderExplorerDatasets()
 {
     ImGui::PushID("DatasetsHeaderNode");
     std::string datasetsRootLabel = std::string(tr("explorer.datasets_root")) + "###DatasetsTree";
-    bool datasetsOpen = ImGui::TreeNode(datasetsRootLabel.c_str());
+    bool datasetsOpen = dizui::icons::treeNode(datasetsRootLabel.c_str());
 
     if (ImGui::BeginPopupContextItem("DatasetsContextMenu", ImGuiPopupFlags_MouseButtonRight))
     {
-        if (ImGui::Selectable((std::string(ICON_LC_REFRESH_CW) + "  " + tr("explorer.ctx_reverse_datasets")).c_str()))
+        if (dizui::icons::selectable(ICON_LC_REFRESH_CW, tr("explorer.ctx_reverse_datasets"), "###ReverseDatasets"))
         {
             m_showReverseModal = true;
             m_reverseSelectedObject.clear();
@@ -385,7 +384,7 @@ void Application::renderExplorerDatasets()
 void Application::renderExplorerFlowOperators()
 {
     std::string flowOpsLabel = std::string(tr("explorer.flow_ops_root")) + "###FlowOpsTree";
-    if (!ImGui::TreeNode(flowOpsLabel.c_str()))
+    if (!dizui::icons::treeNode(flowOpsLabel.c_str()))
         return;
 
     ImGui::PushID("FilterDragRow");
@@ -430,20 +429,21 @@ void Application::renderExplorerQueryRow(int index, int &outDuplicateIdx)
 
     if (ImGui::BeginPopupContextItem("QueryContextMenu"))
     {
-        ImGui::TextDisabled("%s %s : %s", ICON_LC_FILE_TEXT, tr("explorer.query_prefix"), saved.name.c_str());
+        dizui::icons::drawDisabledIconLabel(ICON_LC_FILE_TEXT,
+                                             (std::string(tr("explorer.query_prefix")) + " : " + saved.name).c_str());
         ImGui::Separator();
 
-        if (ImGui::MenuItem((std::string(ICON_LC_FOLDER_OPEN) + "  " + tr("explorer.ctx_edit_designer")).c_str()))
+        if (dizui::icons::menuItem(ICON_LC_FOLDER_OPEN, tr("explorer.ctx_edit_designer")))
             loadQueryIntoVisualDesigner(saved);
 
-        if (ImGui::MenuItem((std::string(ICON_LC_SEARCH) + "  " + tr("explorer.ctx_inspect_sql")).c_str()))
+        if (dizui::icons::menuItem(ICON_LC_SEARCH, tr("explorer.ctx_inspect_sql")))
         {
             m_inspectingQueryIndex = index;
             m_showInspectQueryModal = true;
         }
 
         // Sous-menu : Déplacer vers un dossier virtuel
-        if (m_activeProject && ImGui::BeginMenu((std::string(ICON_LC_FOLDER_INPUT) + "  " + tr("explorer.ctx_move_to_folder")).c_str()))
+        if (m_activeProject && dizui::icons::beginMenu(ICON_LC_FOLDER_INPUT, tr("explorer.ctx_move_to_folder")))
         {
             if (ImGui::MenuItem(tr("explorer.root_folder_option"), nullptr, saved.folder.empty()))
             {
@@ -468,20 +468,20 @@ void Application::renderExplorerQueryRow(int index, int &outDuplicateIdx)
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem((std::string(ICON_LC_TYPE) + "  " + tr("explorer.ctx_rename")).c_str()))
+        if (dizui::icons::menuItem(ICON_LC_TYPE, tr("explorer.ctx_rename")))
         {
             m_renamingQueryIndex = index;
             copyStringToBuffer(m_renameQueryBuf, saved.name);
             m_showRenameQueryModal = true;
         }
 
-        if (ImGui::MenuItem((std::string(ICON_LC_COPY) + "  " + tr("explorer.ctx_duplicate")).c_str()))
+        if (dizui::icons::menuItem(ICON_LC_COPY, tr("explorer.ctx_duplicate")))
             outDuplicateIdx = index;
 
         ImGui::Separator();
 
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.35f, 0.35f, 1.0f));
-        if (ImGui::MenuItem((std::string(ICON_LC_TRASH) + "  " + tr("explorer.ctx_delete_project")).c_str()))
+        if (dizui::icons::menuItem(ICON_LC_TRASH, tr("explorer.ctx_delete_project")))
         {
             m_deletingQueryIndex = index;
             m_showDeleteQueryModal = true;
@@ -515,7 +515,7 @@ void Application::renderExplorerSavedQueries()
 {
     ImGui::PushID("SavedQueriesSection");
     std::string savedQueriesLabel = std::string(tr("explorer.saved_queries_root")) + "###SavedQueriesTree";
-    bool queriesTreeOpen = ImGui::TreeNode(savedQueriesLabel.c_str());
+    bool queriesTreeOpen = dizui::icons::treeNode(savedQueriesLabel.c_str());
 
     // Cible Drag & Drop sur la racine : permet de sortir une requête d'un dossier
     if (m_activeProject && ImGui::BeginDragDropTarget())
@@ -530,7 +530,7 @@ void Application::renderExplorerSavedQueries()
     // Menu contextuel sur la racine : Créer un dossier logique
     if (ImGui::BeginPopupContextItem("SavedQueriesRootCtx", ImGuiPopupFlags_MouseButtonRight))
     {
-        if (ImGui::MenuItem((std::string(ICON_LC_FOLDER_PLUS) + "  " + tr("explorer.ctx_new_folder")).c_str()))
+        if (dizui::icons::menuItem(ICON_LC_FOLDER_PLUS, tr("explorer.ctx_new_folder")))
         {
             std::memset(m_newQueryFolderNameBuf, 0, sizeof(m_newQueryFolderNameBuf));
             m_showCreateQueryFolderModal = true;
@@ -555,8 +555,7 @@ void Application::renderExplorerSavedQueries()
             for (const auto &folderName : m_activeProject->folders())
             {
                 ImGui::PushID(("QueryFolder_" + folderName).c_str());
-                std::string folderLabel = std::string(ICON_LC_FOLDER) + "  " + folderName + "###QueryFolderNode";
-                bool folderOpen = ImGui::TreeNode(folderLabel.c_str());
+                bool folderOpen = dizui::icons::treeNode(ICON_LC_FOLDER, folderName.c_str(), "###QueryFolderNode");
 
                 // Cible Drag & Drop : déposer une requête dans ce dossier
                 if (ImGui::BeginDragDropTarget())
@@ -571,7 +570,7 @@ void Application::renderExplorerSavedQueries()
                 // Menu contextuel du dossier : Renommer / Supprimer
                 if (ImGui::BeginPopupContextItem("QueryFolderContextMenu"))
                 {
-                    if (ImGui::MenuItem((std::string(ICON_LC_TYPE) + "  " + tr("explorer.ctx_rename_folder")).c_str()))
+                    if (dizui::icons::menuItem(ICON_LC_TYPE, tr("explorer.ctx_rename_folder")))
                     {
                         m_renamingQueryFolderOldName = folderName;
                         copyStringToBuffer(m_renameQueryFolderBuf, folderName);
@@ -579,7 +578,7 @@ void Application::renderExplorerSavedQueries()
                     }
 
                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.35f, 0.35f, 1.0f));
-                    if (ImGui::MenuItem((std::string(ICON_LC_TRASH) + "  " + tr("explorer.ctx_delete_folder")).c_str()))
+                    if (dizui::icons::menuItem(ICON_LC_TRASH, tr("explorer.ctx_delete_folder")))
                         folderToDelete = folderName;
                     ImGui::PopStyleColor();
                     ImGui::EndPopup();
@@ -649,11 +648,11 @@ void Application::renderExplorerTasks()
 {
     ImGui::PushID("TasksHeaderNode");
     std::string tasksRootLabel = std::string(tr("explorer.tasks_root")) + "###TasksTree";
-    bool tasksOpen = ImGui::TreeNode(tasksRootLabel.c_str());
+    bool tasksOpen = dizui::icons::treeNode(tasksRootLabel.c_str());
 
     if (ImGui::BeginPopupContextItem("TasksContextMenu", ImGuiPopupFlags_MouseButtonRight))
     {
-        if (ImGui::Selectable((std::string(ICON_LC_PLUS_CIRCLE) + "  " + tr("explorer.ctx_new_task")).c_str()))
+        if (dizui::icons::selectable(ICON_LC_PLUS_CIRCLE, tr("explorer.ctx_new_task"), "###CreateTask"))
         {
             m_showCreateTaskModal = true;
             m_selectedQueryIndexForTask = -1;
@@ -678,9 +677,8 @@ void Application::renderExplorerTasks()
             {
                 ImGui::PushID(task.name().c_str());
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12.0f);
-                std::string rowLabel = std::string(ICON_LC_ACTIVITY) + "  " + task.name();
-
-                if (ImGui::Selectable(rowLabel.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, 22.0f)))
+                std::string rowLabel = task.name();
+                if (dizui::icons::selectable(ICON_LC_ACTIVITY, rowLabel.c_str(), "###TaskRow", false, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, 22.0f)))
                 {
                     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                         openTaskEditor(task);
@@ -689,26 +687,27 @@ void Application::renderExplorerTasks()
                 // 1. Menu contextuel clic droit sur la Tâche
                 if (ImGui::BeginPopupContextItem(("TaskItemCtx_" + task.name()).c_str(), ImGuiPopupFlags_MouseButtonRight))
                 {
-                    ImGui::TextDisabled("%s %s : %s", ICON_LC_ACTIVITY, tr("explorer.pipeline_prefix"), task.name().c_str());
+                    dizui::icons::drawDisabledIconLabel(ICON_LC_ACTIVITY,
+                                                         (std::string(tr("explorer.pipeline_prefix")) + " : " + task.name()).c_str());
                     ImGui::Separator();
 
-                    if (ImGui::MenuItem((std::string(ICON_LC_EDIT) + "  " + tr("explorer.ctx_edit_steps")).c_str()))
+                    if (dizui::icons::menuItem(ICON_LC_EDIT, tr("explorer.ctx_edit_steps")))
                         openTaskEditor(task);
 
-                    if (ImGui::MenuItem((std::string(ICON_LC_TYPE) + "  " + tr("explorer.ctx_rename")).c_str()))
+                    if (dizui::icons::menuItem(ICON_LC_TYPE, tr("explorer.ctx_rename")))
                     {
                         m_targetTaskName = task.name();
                         copyStringToBuffer(m_editTaskNameBuf, task.name());
                         m_showRenameTaskModal = true;
                     }
 
-                    if (ImGui::MenuItem((std::string(ICON_LC_COPY) + "  " + tr("explorer.ctx_duplicate")).c_str()))
+                    if (dizui::icons::menuItem(ICON_LC_COPY, tr("explorer.ctx_duplicate")))
                         taskToDuplicate = task.name();
 
                     ImGui::Separator();
 
                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.35f, 0.35f, 1.0f));
-                    if (ImGui::MenuItem((std::string(ICON_LC_TRASH) + "  " + tr("explorer.ctx_delete")).c_str()))
+                    if (dizui::icons::menuItem(ICON_LC_TRASH, tr("explorer.ctx_delete")))
                     {
                         m_targetTaskName = task.name();
                         m_showDeleteTaskModal = true;
@@ -722,7 +721,9 @@ void Application::renderExplorerTasks()
                 if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
                 {
                     ImGui::SetDragDropPayload("DND_WORKFLOW_TASK_NODE", task.name().c_str(), task.name().length() + 1);
-                    ImGui::TextColored(ImVec4(0.4f, 0.75f, 1.0f, 1.0f), "%s  %s : %s", ICON_LC_ACTIVITY, tr("explorer.schedule_prefix"), task.name().c_str());
+                    dizui::icons::drawIconLabel(ICON_LC_ACTIVITY,
+                                                (std::string(tr("explorer.schedule_prefix")) + " : " + task.name()).c_str(),
+                                                ImVec4(0.4f, 0.75f, 1.0f, 1.0f));
                     ImGui::EndDragDropSource();
                 }
 
@@ -772,7 +773,7 @@ void Application::renderExplorerTasks()
 void Application::renderExplorerWorkflows()
 {
     std::string savedWfLabel = std::string(tr("explorer.saved_workflows_root")) + "###SavedWorkflowsTreeNode";
-    if (!ImGui::TreeNode(savedWfLabel.c_str()))
+    if (!dizui::icons::treeNode(savedWfLabel.c_str()))
         return;
 
     if (m_savedWorkflows.empty())
@@ -854,6 +855,15 @@ void Application::renderExplorerSettingsSection()
     if (ImGui::Combo("##AppThemeSelector", &currentThemeIdx, themeNames, IM_ARRAYSIZE(themeNames)))
         applyTheme(static_cast<AppTheme>(currentThemeIdx));
 
+    float transparencyPercent = m_backgroundTransparency * 100.0f;
+    ImGui::Text("%s", tr("settings.background_transparency"));
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##BackgroundTransparency", &transparencyPercent, 0.0f, 65.0f, "%.0f%%"))
+    {
+        m_backgroundTransparency = transparencyPercent / 100.0f;
+        applyTheme(m_currentTheme);
+    }
+
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -902,7 +912,9 @@ void Application::renderEditTaskStepsModal()
     if (!ImGui::BeginPopupModal(editTaskTitle.c_str(), &m_showEditTaskModal, ImGuiWindowFlags_NoResize))
         return;
 
-    ImGui::TextColored(ImVec4(0.35f, 0.75f, 1.0f, 1.0f), "%s  %s : %s", ICON_LC_ACTIVITY, tr("explorer.pipeline_prefix"), m_targetTaskName.c_str());
+    dizui::icons::drawIconLabel(ICON_LC_ACTIVITY,
+                                (std::string(tr("explorer.pipeline_prefix")) + " : " + m_targetTaskName).c_str(),
+                                ImVec4(0.35f, 0.75f, 1.0f, 1.0f));
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -940,14 +952,14 @@ void Application::renderEditTaskStepsModal()
         ImGui::InputTextWithHint("##EditTaskStepLabel", tr("edit_task.step_name_hint"), s_editTaskNewStepName.data(), s_editTaskNewStepName.size());
 
         ImGui::SameLine();
-        std::string addStepBtnLabel = std::string(ICON_LC_PLUS) + " " + tr("edit_task.btn_add_step") + "###EditTaskAddStepBtn";
-        if (ImGui::Button(addStepBtnLabel.c_str(), ImVec2(145.0f, 0.0f)))
+        if (dizui::icons::button(ICON_LC_PLUS, tr("edit_task.btn_add_step"), "###EditTaskAddStepBtn", ImVec2(145.0f, 0.0f)))
         {
             cppsqlx::UnitSelect newUnit{};
             newUnit.name = (std::strlen(s_editTaskNewStepName.data()) > 0)
                                ? std::string(s_editTaskNewStepName.data())
                                : m_savedQueries[s_editTaskQueryIdx].name;
             newUnit.query = cppsqlx::SelectQuery::fromJSON(m_savedQueries[s_editTaskQueryIdx].compiledSelectJson).value_or(cppsqlx::SelectQuery());
+            newUnit.parameterVariables = m_savedQueries[s_editTaskQueryIdx].parameterNames;
 
             m_editTaskUnits.push_back(std::move(newUnit));
             s_editTaskNewStepName.fill('\0');
@@ -971,14 +983,14 @@ void Application::renderEditTaskStepsModal()
         ImGui::Text("[%s %d]  %s", tr("task.step_prefix"), i + 1, m_editTaskUnits[i].name.c_str());
 
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 95.0f);
-        if (ImGui::SmallButton(ICON_LC_ARROW_UP) && i > 0)
+        if (dizui::icons::smallButton(ICON_LC_ARROW_UP, "###MoveStepUp") && i > 0)
             moveUp = i;
         ImGui::SameLine();
-        if (ImGui::SmallButton(ICON_LC_ARROW_DOWN) && i + 1 < static_cast<int>(m_editTaskUnits.size()))
+        if (dizui::icons::smallButton(ICON_LC_ARROW_DOWN, "###MoveStepDown") && i + 1 < static_cast<int>(m_editTaskUnits.size()))
             moveDown = i;
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.35f, 0.35f, 1.0f));
-        if (ImGui::SmallButton(ICON_LC_TRASH))
+        if (dizui::icons::smallButton(ICON_LC_TRASH, "###RemoveTaskStep"))
             removeIdx = i;
         ImGui::PopStyleColor();
 
@@ -1138,7 +1150,9 @@ void Application::renderInspectQueryModal()
     {
         const auto &sq = m_savedQueries[m_inspectingQueryIndex];
 
-        ImGui::TextColored(ImVec4(0.35f, 0.75f, 1.0f, 1.0f), "%s  %s : %s", ICON_LC_FILE_TEXT, tr("explorer.query_prefix"), sq.name.c_str());
+        dizui::icons::drawIconLabel(ICON_LC_FILE_TEXT,
+                                    (std::string(tr("explorer.query_prefix")) + " : " + sq.name).c_str(),
+                                    ImVec4(0.35f, 0.75f, 1.0f, 1.0f));
         if (!sq.description.empty())
             ImGui::TextDisabled("%s", sq.description.c_str());
         ImGui::Separator();
@@ -1227,8 +1241,7 @@ void Application::renderInspectQueryModal()
         ImGui::Separator();
         ImGui::Spacing();
 
-        std::string copyBtnLabel = std::string(ICON_LC_COPY) + "  " + tr("ai.btn_copy_sql") + "###InspectCopySqlBtn";
-        if (ImGui::Button(copyBtnLabel.c_str(), ImVec2(210.0f, 0.0f)))
+        if (dizui::icons::button(ICON_LC_COPY, tr("ai.btn_copy_sql"), "###InspectCopySqlBtn", ImVec2(210.0f, 0.0f)))
         {
             std::snprintf(m_rawSqlEditorBuf.data(), m_rawSqlEditorBuf.size(), "%s", sq.sql.c_str());
             addConsoleLog(tr("cte_stack.log_sql_copied"), LogLevel::Info);

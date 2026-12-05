@@ -10,6 +10,7 @@
 #include <cppsqlx/task.hpp>
 
 #include <memory>
+#include <array>
 #include <set>
 #include <vector>
 #include <map>
@@ -120,6 +121,8 @@ private:
         cppsqlx::SQLOperator op = cppsqlx::SQLOperator::Equal;
         std::string value;
         uintptr_t connectedSrcPinId = 0;
+        bool useParameter = false;
+        std::string parameterName;
 
         // Nouveaux champs pour le mode Expression SQL avancée
         bool isCustomExpression = false;
@@ -146,6 +149,7 @@ private:
         nlohmann::json compiledSelectJson;
         std::vector<cppsqlx::ColumnMetadata> outputSchema;
         std::string folder;
+        std::vector<std::string> parameterNames;
     };
 
     struct WorkflowJobNode
@@ -228,6 +232,7 @@ private:
     void renderQueryEditorToolbar();
     void renderSqlPreviewModal();
     void renderSaveQueryModal();
+    void renderQueryParameterModal();
     std::vector<cppsqlx::ColumnMetadata> deduceQueryOutputSchema(const std::string &compiledSql);
     nlohmann::json captureVisualQueryState() const;
     void renderQueryCanvas(float canvas_height);
@@ -361,7 +366,9 @@ private:
         cppsqlx::SelectQuery &query,
         bool hasAggregate,
         const std::set<uintptr_t> &alreadyEmbeddedNodeIds = {},
-        const std::string &unionCteAlias = "") const;
+        const std::string &unionCteAlias = "");
+    std::string queryParameterPlaceholder(const std::string &name);
+    std::string compileNamedParametersInExpression(const std::string &expression);
 
     std::optional<cppsqlx::SelectQuery> buildUnionBranchSelectQuery(
         cppsqlx::SelectQuery &rootQuery,
@@ -397,7 +404,8 @@ private:
     // Compilation et exécution SQL
     cppsqlx::SelectQuery compileVisualGraphToSelectQuery();
     std::string compileVisualGraphToSQL();
-    void executeVisualQuery(const std::string &sql);
+    bool hasInvalidQueryParameter() const;
+    void executeVisualQuery(const std::string &sql, const std::vector<std::string> &parameters = {});
 
     // Compilation et exécution asynchrone des Workflows
     std::string compileWorkflowToJSON(const std::string &workflowName = "Preview_Workflow");
@@ -446,12 +454,19 @@ private:
     std::vector<std::vector<std::string>> m_queryResultRows;
     std::string m_executionError = "";
     std::string m_compiledSQLPreview = "";
+    std::vector<std::string> m_compiledQueryParameterNames;
+    std::string m_pendingParameterizedQuerySql;
+    std::vector<std::array<char, 256>> m_queryParameterValueBuffers;
+    bool m_showQueryParameterModal = false;
 
     // État du canevas Workflow Designer et exécution parallèle
     std::vector<WorkflowJobNode> m_workflowNodes;
     std::vector<WorkflowJobLink> m_workflowLinks;
     char m_activeWorkflowNameBuf[128] = "Mon_Workflow";
     char m_activeWorkflowDescBuf[512] = "";
+    bool m_workflowForEachEnabled = false;
+    char m_workflowForEachVariableBuf[128] = "";
+    char m_workflowForEachValuesBuf[16384] = "";
     std::string m_compiledWorkflowJson = "";
 
     struct LiveJobProgress
@@ -571,6 +586,7 @@ private:
     int m_physConnSslModeIndex = 2; // 0: disable, 1: allow, 2: prefer (défaut), 3: require, 4: verify-ca, 5: verify-full
 
     AppTheme m_currentTheme = AppTheme::DarkModern;
+    float m_backgroundTransparency = 0.16f;
 
     // Console de logs en temps réel
     bool m_showConsolePanel = true;
