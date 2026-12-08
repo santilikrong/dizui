@@ -259,6 +259,7 @@ void Application::run()
     while (!m_windowManager->shouldClose())
     {
         m_windowManager->pollEvents();
+        m_windowManager->handleCustomResize();
         m_renderEngine->startFrame();
 
         renderUI();
@@ -688,8 +689,7 @@ void Application::renderToolbarConnectionSelectors()
                                    m_selectedGateway = name;
                                    m_selectedContext.clear();
                                }
-                           }
-                       });
+                           } });
 
     ImGui::SameLine();
     ImGui::Dummy(ImVec2(15.0f, 0.0f));
@@ -718,8 +718,7 @@ void Application::renderToolbarConnectionSelectors()
                            {
                                if (ImGui::Selectable(envName.c_str(), m_selectedContext == envName))
                                    m_selectedContext = envName;
-                           }
-                       });
+                           } });
 }
 
 void Application::renderCustomWindowControls()
@@ -766,11 +765,14 @@ void Application::renderCustomWindowControls()
             action();
     };
 
-    windowControl("##TitleBarClose", 0, [this]() { m_windowManager->closeWindow(); });
+    windowControl("##TitleBarClose", 0, [this]()
+                  { m_windowManager->closeWindow(); });
     ImGui::SameLine(0.0f, 0.0f);
-    windowControl("##TitleBarMinimize", 1, [this]() { m_windowManager->minimizeWindow(); });
+    windowControl("##TitleBarMinimize", 1, [this]()
+                  { m_windowManager->minimizeWindow(); });
     ImGui::SameLine(0.0f, 0.0f);
-    windowControl("##TitleBarMaximize", 2, [this]() { m_windowManager->toggleMaximizeWindow(); });
+    windowControl("##TitleBarMaximize", 2, [this]()
+                  { m_windowManager->toggleMaximizeWindow(); });
     ImGui::SameLine(0.0f, 4.0f);
 }
 

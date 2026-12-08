@@ -3,9 +3,10 @@
 
 struct GLFWwindow;
 
-class WindowManager {
+class WindowManager
+{
 public:
-    WindowManager(int width, int height, const std::string& title);
+    WindowManager(int width, int height, const std::string &title);
     ~WindowManager();
 
     bool shouldClose() const;
@@ -16,9 +17,12 @@ public:
     void requestWindowMove();
     void swapBuffers();
     void pollEvents();
-    GLFWwindow* getNativeWindow() const { return m_window; }
+    GLFWwindow *getNativeWindow() const { return m_window; }
+
+    void handleCustomResize();
 
 private:
-    GLFWwindow* m_window = nullptr;
+    GLFWwindow *m_window = nullptr;
     bool m_usesCustomTitleBar = false;
+    int m_resizeEdgeMask = 0;
 };
