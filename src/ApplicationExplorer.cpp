@@ -11,6 +11,59 @@
 
 namespace
 {
+    void drawLargeIconText(const char *icon, const char *label, float iconSize);
+
+    ImFont *boldUiFont()
+    {
+        ImGuiIO &io = ImGui::GetIO();
+        return io.Fonts->Fonts.Size > 2 ? io.Fonts->Fonts[2] : nullptr;
+    }
+
+    bool projectTreeNode(const char *label)
+    {
+        ImFont *font = boldUiFont();
+        const ImGuiID id = ImGui::GetCurrentWindow()->GetID(label);
+        const bool selected = ImGui::GetStateStorage()->GetInt(id, 0) != 0;
+        if (font)
+            ImGui::PushFont(font);
+        if (selected)
+            ImGui::PushStyleColor(ImGuiCol_Text, dizui::icons::Latte);
+        const bool open = dizui::icons::treeNode(label);
+        if (selected)
+            ImGui::PopStyleColor();
+        if (font)
+            ImGui::PopFont();
+        return open;
+    }
+
+    bool projectTreeNode(const char *glyph, const char *label, const char *id)
+    {
+        const std::string fullLabel = std::string("   ") + label + id;
+        const ImGuiID itemId = ImGui::GetCurrentWindow()->GetID(fullLabel.c_str());
+        const bool selected = ImGui::GetStateStorage()->GetInt(itemId, 0) != 0;
+        ImFont *font = boldUiFont();
+        if (font)
+            ImGui::PushFont(font);
+        if (selected)
+            ImGui::PushStyleColor(ImGuiCol_Text, dizui::icons::Latte);
+        const bool open = dizui::icons::treeNode(glyph, label, id);
+        if (selected)
+            ImGui::PopStyleColor();
+        if (font)
+            ImGui::PopFont();
+        return open;
+    }
+
+    void drawProjectTreeTitle(const char *icon, const char *label, float iconSize)
+    {
+        ImFont *font = boldUiFont();
+        if (font)
+            ImGui::PushFont(font);
+        drawLargeIconText(icon, label, iconSize);
+        if (font)
+            ImGui::PopFont();
+    }
+
     void drawLargeIconText(const char *icon, const char *label, float iconSize)
     {
         ImGuiWindow *window = ImGui::GetCurrentWindow();
@@ -138,7 +191,7 @@ void Application::renderProjectExplorerTree()
 
 void Application::renderExplorerProjectSection()
 {
-    drawLargeIconText(ICON_LC_BLOCKS, tr("explorer.project_space"), 14.0f);
+    drawProjectTreeTitle(ICON_LC_BLOCKS, tr("explorer.project_space"), 14.0f);
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -146,7 +199,7 @@ void Application::renderExplorerProjectSection()
         return;
 
     ImGui::SetNextItemOpen(true, ImGuiCond_Once);
-    if (!dizui::icons::treeNode(ICON_LC_LAYOUT_GRID, m_activeProject->name().c_str(), "###ProjectRootNode"))
+    if (!projectTreeNode(ICON_LC_LAYOUT_GRID, m_activeProject->name().c_str(), "###ProjectRootNode"))
         return;
 
     drawLargeIconText(ICON_LC_FOLDER_OPEN, (std::string(tr("explorer.path_label")) + " : " + m_activeProject->path()).c_str(), 14.0f);
@@ -169,7 +222,7 @@ void Application::renderExplorerPhysicalConnections()
 {
     ImGui::PushID("PhysConnsRoot");
     std::string physRootLabel = std::string(tr("explorer.phys_conns_root")) + "###PhysConnsTree";
-    bool physOpen = dizui::icons::treeNode(physRootLabel.c_str());
+    bool physOpen = projectTreeNode(physRootLabel.c_str());
 
     if (ImGui::BeginPopupContextItem("PhysConnsRootContext", ImGuiPopupFlags_MouseButtonRight))
     {
@@ -255,7 +308,7 @@ void Application::renderExplorerLogicalConnections()
 {
     ImGui::PushID("LogConnsRoot");
     std::string logRootLabel = std::string(tr("explorer.log_conns_root")) + "###LogConnsTree";
-    bool logOpen = dizui::icons::treeNode(logRootLabel.c_str());
+    bool logOpen = projectTreeNode(logRootLabel.c_str());
 
     if (ImGui::BeginPopupContextItem("LogConnsRootContext", ImGuiPopupFlags_MouseButtonRight))
     {
@@ -278,7 +331,7 @@ void Application::renderExplorerLogicalConnections()
         for (const auto &[name, logConn] : m_activeProject->logicalConnections())
         {
             ImGui::PushID(name.c_str());
-            bool gwNodeOpen = dizui::icons::treeNode(name.c_str());
+            bool gwNodeOpen = projectTreeNode(name.c_str());
 
             if (ImGui::BeginPopupContextItem("LogConnItemContext", ImGuiPopupFlags_MouseButtonRight))
             {
@@ -313,7 +366,7 @@ void Application::renderExplorerLogicalConnections()
             {
                 for (const auto &[envName, physConn] : logConn.environments())
                 {
-                    if (dizui::icons::treeNode(envName.c_str()))
+                    if (projectTreeNode(envName.c_str()))
                     {
                         drawLargeIconText(ICON_LC_SERVER, (std::string(tr("explorer.cluster_label")) + " : " + physConn.name_).c_str(), 12.0f);
                         drawLargeIconText(ICON_LC_DATABASE, (std::string(tr("explorer.db_label")) + " : " + physConn.dbname_).c_str(), 12.0f);
@@ -343,7 +396,7 @@ void Application::renderExplorerDatasets()
 {
     ImGui::PushID("DatasetsHeaderNode");
     std::string datasetsRootLabel = std::string(tr("explorer.datasets_root")) + "###DatasetsTree";
-    bool datasetsOpen = dizui::icons::treeNode(datasetsRootLabel.c_str());
+    bool datasetsOpen = projectTreeNode(datasetsRootLabel.c_str());
 
     if (ImGui::BeginPopupContextItem("DatasetsContextMenu", ImGuiPopupFlags_MouseButtonRight))
     {
@@ -384,7 +437,7 @@ void Application::renderExplorerDatasets()
 void Application::renderExplorerFlowOperators()
 {
     std::string flowOpsLabel = std::string(tr("explorer.flow_ops_root")) + "###FlowOpsTree";
-    if (!dizui::icons::treeNode(flowOpsLabel.c_str()))
+    if (!projectTreeNode(flowOpsLabel.c_str()))
         return;
 
     ImGui::PushID("FilterDragRow");
@@ -515,7 +568,7 @@ void Application::renderExplorerSavedQueries()
 {
     ImGui::PushID("SavedQueriesSection");
     std::string savedQueriesLabel = std::string(tr("explorer.saved_queries_root")) + "###SavedQueriesTree";
-    bool queriesTreeOpen = dizui::icons::treeNode(savedQueriesLabel.c_str());
+    bool queriesTreeOpen = projectTreeNode(savedQueriesLabel.c_str());
 
     // Cible Drag & Drop sur la racine : permet de sortir une requête d'un dossier
     if (m_activeProject && ImGui::BeginDragDropTarget())
@@ -555,7 +608,7 @@ void Application::renderExplorerSavedQueries()
             for (const auto &folderName : m_activeProject->folders())
             {
                 ImGui::PushID(("QueryFolder_" + folderName).c_str());
-                bool folderOpen = dizui::icons::treeNode(ICON_LC_FOLDER, folderName.c_str(), "###QueryFolderNode");
+                bool folderOpen = projectTreeNode(ICON_LC_FOLDER, folderName.c_str(), "###QueryFolderNode");
 
                 // Cible Drag & Drop : déposer une requête dans ce dossier
                 if (ImGui::BeginDragDropTarget())
@@ -648,7 +701,7 @@ void Application::renderExplorerTasks()
 {
     ImGui::PushID("TasksHeaderNode");
     std::string tasksRootLabel = std::string(tr("explorer.tasks_root")) + "###TasksTree";
-    bool tasksOpen = dizui::icons::treeNode(tasksRootLabel.c_str());
+    bool tasksOpen = projectTreeNode(tasksRootLabel.c_str());
 
     if (ImGui::BeginPopupContextItem("TasksContextMenu", ImGuiPopupFlags_MouseButtonRight))
     {
@@ -773,7 +826,7 @@ void Application::renderExplorerTasks()
 void Application::renderExplorerWorkflows()
 {
     std::string savedWfLabel = std::string(tr("explorer.saved_workflows_root")) + "###SavedWorkflowsTreeNode";
-    if (!dizui::icons::treeNode(savedWfLabel.c_str()))
+    if (!projectTreeNode(savedWfLabel.c_str()))
         return;
 
     if (m_savedWorkflows.empty())

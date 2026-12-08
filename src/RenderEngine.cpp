@@ -8,6 +8,8 @@
 #include <GLFW/glfw3.h>
 #include <filesystem>
 #include <iostream>
+#include <utility>
+#include <vector>
 
 RenderEngine::RenderEngine(GLFWwindow *window)
 {
@@ -109,6 +111,52 @@ RenderEngine::RenderEngine(GLFWwindow *window)
     if (has_lucide && small_font != nullptr)
     {
         io.Fonts->AddFontFromFileTTF(absolute_icon_path.string().c_str(), 12.0f, &icons_config, icons_ranges);
+    }
+
+    // Load a bold face for menu labels, keeping the regular font for the rest of the UI.
+    std::vector<std::string> bold_font_candidates;
+    if (!resolved_font_path.empty())
+    {
+        std::string sibling_bold = resolved_font_path;
+        const auto regularMarker = sibling_bold.find("Regular");
+        if (regularMarker != std::string::npos)
+            sibling_bold.replace(regularMarker, 7, "Bold");
+        else
+            sibling_bold.clear();
+        if (!sibling_bold.empty())
+            bold_font_candidates.push_back(std::move(sibling_bold));
+    }
+#ifdef __APPLE__
+    bold_font_candidates.insert(bold_font_candidates.end(), {
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Helvetica Neue Bold.ttf"});
+#else
+    bold_font_candidates.insert(bold_font_candidates.end(), {
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/open-sans/OpenSans-Bold.ttf",
+        "/usr/share/fonts/google-droid-sans-fonts/DroidSans-Bold.ttf"});
+#endif
+    ImFont *menu_bold_font = nullptr;
+    for (const auto &candidate : bold_font_candidates)
+    {
+        if (std::filesystem::exists(candidate) && std::filesystem::file_size(candidate) > 0)
+        {
+            menu_bold_font = io.Fonts->AddFontFromFileTTF(candidate.c_str(), 16.0f);
+            if (menu_bold_font)
+                break;
+        }
+    }
+    if (!menu_bold_font)
+    {
+        ImFontConfig menu_font_cfg;
+        menu_font_cfg.SizePixels = 16.0f;
+        menu_bold_font = io.Fonts->AddFontDefault(&menu_font_cfg);
+    }
+    if (has_lucide && menu_bold_font)
+    {
+        icons_config.MergeMode = true;
+        io.Fonts->AddFontFromFileTTF(absolute_icon_path.string().c_str(), 18.0f, &icons_config, icons_ranges);
     }
 
     if (has_lucide)

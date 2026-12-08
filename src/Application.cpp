@@ -349,7 +349,42 @@ void Application::renderMainDockSpace()
         ImGui::DockBuilderFinish(dockspaceId);
     }
 
+    ImGuiIO &io = ImGui::GetIO();
+    ImFont *dockTabFont = (io.Fonts->Fonts.Size > 2) ? io.Fonts->Fonts[2] : nullptr;
+    if (dockTabFont)
+        ImGui::PushFont(dockTabFont);
     ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
+
+    // Docking tab labels are submitted internally by DockSpace(), so redraw the
+    // selected lower-panel label in latte after the dockspace has rendered it.
+    if (m_consoleDockId != 0 && dockTabFont)
+    {
+        if (ImGuiDockNode *dockNode = ImGui::DockBuilderGetNode(m_consoleDockId); dockNode && dockNode->TabBar)
+        {
+            ImGuiTabBar *tabBar = dockNode->TabBar;
+            for (ImGuiTabItem &tab : tabBar->Tabs)
+            {
+                if (tab.ID != tabBar->SelectedTabId || !tab.Window)
+                    continue;
+
+                const char *label = tab.Window->Name;
+                const char *labelEnd = label;
+                while (labelEnd[0] && !(labelEnd[0] == '#' && labelEnd[1] == '#'))
+                    ++labelEnd;
+
+                const ImVec2 tabPos = ImGui::TabBarGetTabPos(tabBar, &tab);
+                const ImVec2 textMin(tabPos.x + tabBar->FramePadding.x, tabPos.y + tabBar->FramePadding.y);
+                const ImVec2 textMax(tabPos.x + tab.Width - tabBar->FramePadding.x,
+                                     tabPos.y + tabBar->BarRect.GetHeight());
+                ImGui::PushStyleColor(ImGuiCol_Text, dizui::icons::Latte);
+                ImGui::RenderTextEllipsis(ImGui::GetForegroundDrawList(), textMin, textMax, textMax.x,
+                                          label, labelEnd, nullptr);
+                ImGui::PopStyleColor();
+            }
+        }
+    }
+    if (dockTabFont)
+        ImGui::PopFont();
     ImGui::End();
 }
 
@@ -390,7 +425,7 @@ void Application::handleGlobalShortcuts()
 
 void Application::renderFileMenu()
 {
-    if (!ImGui::BeginMenu(tr("menu.file")))
+    if (!dizui::icons::beginMenu(tr("menu.file")))
         return;
 
     if (dizui::icons::menuItem(ICON_LC_FILE_PLUS, tr("menu.new_project"), "Ctrl+N"))
@@ -446,7 +481,7 @@ void Application::renderFileMenu()
 
 void Application::renderEditMenu()
 {
-    if (!ImGui::BeginMenu(tr("menu.edit")))
+    if (!dizui::icons::beginMenu(tr("menu.edit")))
         return;
 
     bool hasRawSql = (m_rawSqlEditorBuf[0] != '\0');
@@ -474,7 +509,7 @@ void Application::renderEditMenu()
 
 void Application::renderViewMenu()
 {
-    if (!ImGui::BeginMenu(tr("menu.view")))
+    if (!dizui::icons::beginMenu(tr("menu.view")))
         return;
 
     if (dizui::icons::menuItem(ICON_LC_TERMINAL, tr("menu.toggle_console"), nullptr, m_showConsolePanel))
@@ -489,22 +524,30 @@ void Application::renderViewMenu()
 
 void Application::renderLanguageMenu()
 {
-    if (!ImGui::BeginMenu(tr("menu.language")))
+    if (!dizui::icons::beginMenu(tr("menu.language")))
         return;
 
     bool isFr = (Localization::instance().currentLanguage() == AppLanguage::FR);
+    if (isFr)
+        ImGui::PushStyleColor(ImGuiCol_Text, dizui::icons::Latte);
     if (ImGui::MenuItem("Français", nullptr, isFr))
         Localization::instance().loadLanguage(AppLanguage::FR);
+    if (isFr)
+        ImGui::PopStyleColor();
 
+    if (!isFr)
+        ImGui::PushStyleColor(ImGuiCol_Text, dizui::icons::Latte);
     if (ImGui::MenuItem("English", nullptr, !isFr))
         Localization::instance().loadLanguage(AppLanguage::EN);
+    if (!isFr)
+        ImGui::PopStyleColor();
 
     ImGui::EndMenu();
 }
 
 void Application::renderHelpMenu()
 {
-    if (!ImGui::BeginMenu(tr("menu.help")))
+    if (!dizui::icons::beginMenu(tr("menu.help")))
         return;
 
     if (dizui::icons::menuItem(ICON_LC_INFO, tr("menu.about")))
@@ -524,10 +567,15 @@ void Application::renderToolbarConnectionSelectors()
     ImGui::Dummy(ImVec2(20.0f, 0.0f));
 
     ImGuiIO &io = ImGui::GetIO();
+    ImFont *boldFont = (io.Fonts->Fonts.Size > 2) ? io.Fonts->Fonts[2] : nullptr;
     ImFont *smallFont = (io.Fonts->Fonts.Size > 1) ? io.Fonts->Fonts[0] : nullptr;
 
     ImGui::SameLine();
+    if (boldFont)
+        ImGui::PushFont(boldFont);
     ImGui::TextDisabled("%s", tr("toolbar.connection"));
+    if (boldFont)
+        ImGui::PopFont();
     ImGui::SameLine();
     ImGui::Dummy(ImVec2(4.0f, 0.0f));
     ImGui::SameLine();
@@ -562,7 +610,11 @@ void Application::renderToolbarConnectionSelectors()
     ImGui::SameLine();
     ImGui::Dummy(ImVec2(15.0f, 0.0f));
     ImGui::SameLine();
+    if (boldFont)
+        ImGui::PushFont(boldFont);
     ImGui::TextDisabled("%s", tr("toolbar.context"));
+    if (boldFont)
+        ImGui::PopFont();
     ImGui::SameLine();
     ImGui::Dummy(ImVec2(4.0f, 0.0f));
     ImGui::SameLine();
@@ -603,18 +655,24 @@ void Application::renderToolbarConnectionSelectors()
 
 void Application::renderMainMenuBar()
 {
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 10.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
     if (ImGui::BeginMainMenuBar())
     {
         ImGui::Spacing();
         ImGui::TextColored(dizui::icons::Niagara, "%s", ICON_LC_CPU);
         ImGui::Spacing();
 
+        ImGuiIO &io = ImGui::GetIO();
+        ImFont *menuFont = (io.Fonts->Fonts.Size > 2) ? io.Fonts->Fonts[2] : nullptr;
+        if (menuFont)
+            ImGui::PushFont(menuFont);
         renderFileMenu();
         renderEditMenu();
         renderViewMenu();
         renderLanguageMenu();
         renderHelpMenu();
+        if (menuFont)
+            ImGui::PopFont();
         renderToolbarConnectionSelectors();
 
         float textWidth = ImGui::CalcTextSize("dizui v1.0").x;
@@ -798,7 +856,26 @@ void Application::renderMainContentZone()
 
     if (ImGui::BeginTabBar("DesignerTabBar", ImGuiTabBarFlags_None))
     {
-        if (dizui::icons::beginTabItem(ICON_LC_ACTIVITY, tr("tab.workflow_designer"), "###TabWorkflow"))
+        ImGuiIO &io = ImGui::GetIO();
+        ImFont *tabTitleFont = (io.Fonts->Fonts.Size > 2) ? io.Fonts->Fonts[2] : nullptr;
+        auto beginTabItem = [&](const char *glyph, const char *label, const char *id)
+        {
+            const std::string fullLabel = std::string("   ") + label + id;
+            ImGuiTabBar *tabBar = ImGui::GetCurrentTabBar();
+            const bool selected = tabBar && tabBar->SelectedTabId == ImGui::GetCurrentWindow()->GetID(fullLabel.c_str());
+            if (tabTitleFont)
+                ImGui::PushFont(tabTitleFont);
+            if (selected)
+                ImGui::PushStyleColor(ImGuiCol_Text, dizui::icons::Latte);
+            const bool isOpen = dizui::icons::beginTabItem(glyph, label, id);
+            if (selected)
+                ImGui::PopStyleColor();
+            if (tabTitleFont)
+                ImGui::PopFont();
+            return isOpen;
+        };
+
+        if (beginTabItem(ICON_LC_ACTIVITY, tr("tab.workflow_designer"), "###TabWorkflow"))
         {
             if (ImGui::IsItemActivated())
             {
@@ -809,7 +886,7 @@ void Application::renderMainContentZone()
             ImGui::EndTabItem();
         }
 
-        if (dizui::icons::beginTabItem(ICON_LC_SEARCH, tr("tab.query_visual_designer"), "###TabQueryVisual"))
+        if (beginTabItem(ICON_LC_SEARCH, tr("tab.query_visual_designer"), "###TabQueryVisual"))
         {
             isQueryVisualActive = true;
             if (ImGui::IsItemActivated())
@@ -818,7 +895,7 @@ void Application::renderMainContentZone()
             ImGui::EndTabItem();
         }
 
-        if (dizui::icons::beginTabItem(ICON_LC_BOX, tr("tab.query_text_editor"), "###TabQueryText"))
+        if (beginTabItem(ICON_LC_BOX, tr("tab.query_text_editor"), "###TabQueryText"))
         {
             isQueryVisualActive = true;
             if (ImGui::IsItemActivated())
@@ -827,7 +904,7 @@ void Application::renderMainContentZone()
             ImGui::EndTabItem();
         }
 
-        if (dizui::icons::beginTabItem(ICON_LC_LAYERS, tr("tab.cte_pipeline"), "###TabCtePipeline"))
+        if (beginTabItem(ICON_LC_LAYERS, tr("tab.cte_pipeline"), "###TabCtePipeline"))
         {
             isQueryVisualActive = true;
             if (ImGui::IsItemActivated())

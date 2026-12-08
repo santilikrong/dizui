@@ -8,6 +8,7 @@
 namespace dizui::icons
 {
 inline constexpr ImVec4 Niagara{0.329f, 0.529f, 0.643f, 1.0f}; // Niagara, Pantone 17-4123 TCX (#5487A4)
+inline constexpr ImVec4 Latte{0.784f, 0.635f, 0.486f, 1.0f};
 
 inline void drawGlyph(const char *glyph, ImVec2 pos, float size = 0.0f)
 {
@@ -87,7 +88,11 @@ inline bool menuItem(const char *glyph, const char *label, const char *shortcut 
                      bool selected = false, bool enabled = true)
 {
     const std::string spacedLabel = std::string("    ") + label;
+    if (selected)
+        ImGui::PushStyleColor(ImGuiCol_Text, Latte);
     const bool activated = ImGui::MenuItem(spacedLabel.c_str(), shortcut, selected, enabled);
+    if (selected)
+        ImGui::PopStyleColor();
     const ImVec2 min = ImGui::GetItemRectMin();
     const float glyphSize = ImGui::GetFontSize();
     const ImVec2 padding = ImGui::GetStyle().FramePadding;
@@ -96,10 +101,28 @@ inline bool menuItem(const char *glyph, const char *label, const char *shortcut 
     return activated;
 }
 
+inline bool beginMenu(const char *label, bool enabled = true)
+{
+    const ImGuiID id = ImGui::GetCurrentWindow()->GetID(label);
+    const bool selected = ImGui::IsPopupOpen(id, ImGuiPopupFlags_None);
+    if (selected)
+        ImGui::PushStyleColor(ImGuiCol_Text, Latte);
+    const bool open = ImGui::BeginMenu(label, enabled);
+    if (selected)
+        ImGui::PopStyleColor();
+    return open;
+}
+
 inline bool beginMenu(const char *glyph, const char *label, bool enabled = true)
 {
     const std::string spacedLabel = std::string("    ") + label;
+    const ImGuiID id = ImGui::GetCurrentWindow()->GetID(spacedLabel.c_str());
+    const bool selected = ImGui::IsPopupOpen(id, ImGuiPopupFlags_None);
+    if (selected)
+        ImGui::PushStyleColor(ImGuiCol_Text, Latte);
     const bool open = ImGui::BeginMenu(spacedLabel.c_str(), enabled);
+    if (selected)
+        ImGui::PopStyleColor();
     const ImVec2 min = ImGui::GetItemRectMin();
     const float glyphSize = ImGui::GetFontSize();
     const ImVec2 padding = ImGui::GetStyle().FramePadding;
