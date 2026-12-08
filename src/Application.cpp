@@ -285,6 +285,9 @@ void Application::renderUI()
     renderAiAssistantPanel();
     renderGlobalModals();
     dizui::ui::renderAboutModal(m_showAboutModal);
+
+    if (m_windowManager->usesCustomTitleBar())
+        m_renderEngine->roundWindowCorners(14.0f);
 }
 
 void Application::renderMainDockSpace()
@@ -655,10 +658,64 @@ void Application::renderToolbarConnectionSelectors()
 
 void Application::renderMainMenuBar()
 {
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
+    const float menuVerticalPadding = m_windowManager->usesCustomTitleBar() ? 10.0f : 4.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, menuVerticalPadding));
     if (ImGui::BeginMainMenuBar())
     {
-        ImGui::Spacing();
+        if (m_windowManager->usesCustomTitleBar())
+        {
+            const float controlHeight = ImGui::GetFrameHeight();
+            auto windowControl = [controlHeight](const char *id, int glyph, const auto &action)
+            {
+                ImGui::InvisibleButton(id, ImVec2(32.0f, controlHeight + 2.0f));
+                const bool hovered = ImGui::IsItemHovered();
+                const bool clicked = ImGui::IsItemClicked();
+                const ImVec2 min = ImGui::GetItemRectMin();
+                const ImVec2 max = ImGui::GetItemRectMax();
+                const ImVec2 center((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
+                ImDrawList *drawList = ImGui::GetWindowDrawList();
+                if (hovered)
+                {
+                    const ImVec4 hoverColor = glyph == 0 ? ImVec4(0.82f, 0.20f, 0.22f, 1.0f)
+                                                        : ImGui::GetStyle().Colors[ImGuiCol_ButtonHovered];
+                    drawList->AddRectFilled(min, max, ImGui::GetColorU32(hoverColor), 5.0f);
+                }
+
+                const ImU32 iconColor = ImGui::GetColorU32(hovered && glyph == 0
+                                                               ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f)
+                                                               : ImGui::GetStyle().Colors[ImGuiCol_Text]);
+                if (glyph == 0) // Close
+                {
+                    drawList->AddLine(ImVec2(center.x - 5.0f, center.y - 5.0f),
+                                      ImVec2(center.x + 5.0f, center.y + 5.0f), iconColor, 1.8f);
+                    drawList->AddLine(ImVec2(center.x + 5.0f, center.y - 5.0f),
+                                      ImVec2(center.x - 5.0f, center.y + 5.0f), iconColor, 1.8f);
+                }
+                else if (glyph == 1) // Minimize
+                {
+                    drawList->AddLine(ImVec2(center.x - 6.0f, center.y + 4.0f),
+                                      ImVec2(center.x + 6.0f, center.y + 4.0f), iconColor, 1.8f);
+                }
+                else // Maximize
+                {
+                    drawList->AddRect(ImVec2(center.x - 5.5f, center.y - 5.5f),
+                                      ImVec2(center.x + 5.5f, center.y + 5.5f), iconColor, 0.0f, 0, 1.6f);
+                }
+                if (clicked)
+                    action();
+            };
+
+            windowControl("##TitleBarClose", 0, [this]() { m_windowManager->closeWindow(); });
+            ImGui::SameLine(0.0f, 0.0f);
+            windowControl("##TitleBarMinimize", 1, [this]() { m_windowManager->minimizeWindow(); });
+            ImGui::SameLine(0.0f, 0.0f);
+            windowControl("##TitleBarMaximize", 2, [this]() { m_windowManager->toggleMaximizeWindow(); });
+            ImGui::SameLine(0.0f, 4.0f);
+        }
+        else
+        {
+            ImGui::Spacing();
+        }
         ImGui::TextColored(dizui::icons::Niagara, "%s", ICON_LC_CPU);
         ImGui::Spacing();
 
@@ -678,6 +735,11 @@ void Application::renderMainMenuBar()
         float textWidth = ImGui::CalcTextSize("dizui v1.0").x;
         ImGui::SameLine(ImGui::GetWindowWidth() - textWidth - 20.0f);
         ImGui::TextDisabled("dizui v1.0");
+        if (m_windowManager->usesCustomTitleBar() && ImGui::IsWindowHovered() &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
+        {
+            m_windowManager->requestWindowMove();
+        }
         ImGui::EndMainMenuBar();
     }
     ImGui::PopStyleVar();
@@ -1688,9 +1750,23 @@ void Application::renderStatusBar()
     float barHeight = ImGui::GetFrameHeight() + 8.0f;
     ImGuiWindowFlags barFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    const bool customTitleBar = m_windowManager->usesCustomTitleBar();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, customTitleBar ? 0.0f : 1.0f);
+    if (customTitleBar)
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     if (ImGui::BeginViewportSideBar("##DizuiStatusBar", viewport, ImGuiDir_Down, barHeight, barFlags))
     {
+        if (customTitleBar)
+        {
+            // BeginViewportSideBar positions within the work area. On the
+            // undecorated Wayland window that area can stop short of the
+            // actual bottom edge, leaving a visible strip below the status bar.
+            ImGui::SetWindowPos(ImVec2(viewport->Pos.x,
+                                       viewport->Pos.y + viewport->Size.y - barHeight),
+                                ImGuiCond_Always);
+            ImGui::SetWindowSize(ImVec2(viewport->Size.x, barHeight), ImGuiCond_Always);
+        }
+
         if (ImGui::BeginMenuBar())
         {
             dizui::icons::drawDisabledIconLabel(ICON_LC_ACTIVITY, tr("status.connected_tool"));
@@ -1713,7 +1789,7 @@ void Application::renderStatusBar()
         }
         ImGui::End();
     }
-    ImGui::PopStyleVar();
+    ImGui::PopStyleVar(customTitleBar ? 2 : 1);
 }
 
 void Application::renderPhysicalConnectionModal()

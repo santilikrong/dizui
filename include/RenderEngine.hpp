@@ -7,5 +7,6 @@ public:
     ~RenderEngine();
 
     void startFrame();
+    void roundWindowCorners(float radius);
     void endFrame(int display_w, int display_h);
 };

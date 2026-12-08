@@ -6,6 +6,7 @@
 #include <imgui_impl_glfw.h>    // <-- INCLUSION FONDAMENTALE
 #include <imgui_impl_opengl3.h> // <-- INCLUSION FONDAMENTALE
 #include <GLFW/glfw3.h>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <utility>
@@ -196,6 +197,61 @@ void RenderEngine::startFrame()
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
+}
+
+namespace
+{
+    void beginTransparentCornerMask(const ImDrawList *, const ImDrawCmd *)
+    {
+        // The four corner polygons are outside the visible rounded window.
+        // Blend every covered fragment to transparent black. The mask geometry
+        // itself must remain opaque so ImGui does not discard its triangles.
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ZERO, GL_ZERO);
+    }
+}
+
+void RenderEngine::roundWindowCorners(float radius)
+{
+    if (radius <= 0.0f)
+        return;
+
+    ImGuiViewport *viewport = ImGui::GetMainViewport();
+    const ImVec2 min = viewport->Pos;
+    const ImVec2 max(viewport->Pos.x + viewport->Size.x,
+                     viewport->Pos.y + viewport->Size.y);
+    const int arcSegments = 12;
+    ImDrawList *drawList = ImGui::GetForegroundDrawList(viewport);
+    drawList->AddCallback(beginTransparentCornerMask, nullptr);
+
+    auto addCorner = [&](ImVec2 corner, ImVec2 center, float startAngle, float endAngle,
+                         bool clockwise)
+    {
+        ImVec2 points[arcSegments + 2];
+        points[0] = corner;
+        for (int i = 0; i <= arcSegments; ++i)
+        {
+            const float t = static_cast<float>(i) / arcSegments;
+            const float angle = startAngle + (endAngle - startAngle) * t;
+            points[i + 1] = ImVec2(center.x + radius * std::cos(angle),
+                                   center.y + radius * std::sin(angle));
+        }
+
+        const ImU32 maskColor = IM_COL32(0, 0, 0, 255);
+        for (int i = 1; i <= arcSegments; ++i)
+        {
+            if (clockwise)
+                drawList->AddTriangleFilled(points[0], points[i], points[i + 1], maskColor);
+            else
+                drawList->AddTriangleFilled(points[0], points[i + 1], points[i], maskColor);
+        }
+    };
+
+    // Each fan fills the square corner outside a quarter-circle of `radius`.
+    addCorner(min, ImVec2(min.x + radius, min.y + radius), -IM_PI * 0.5f, -IM_PI, true);
+    addCorner(ImVec2(max.x, min.y), ImVec2(max.x - radius, min.y + radius), -IM_PI * 0.5f, 0.0f, false);
+    addCorner(max, ImVec2(max.x - radius, max.y - radius), 0.0f, IM_PI * 0.5f, false);
+    addCorner(ImVec2(min.x, max.y), ImVec2(min.x + radius, max.y - radius), IM_PI * 0.5f, IM_PI, false);
 }
 
 void RenderEngine::endFrame(int display_w, int display_h)

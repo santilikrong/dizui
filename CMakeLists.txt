@@ -37,6 +37,23 @@ set(GLFW_BUILD_EXAMPLES OFF CACHE INTERNAL "")
 set(GLFW_INSTALL OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(glfw)
 
+# Add a small Wayland entry point so the custom ImGui title bar can request
+# compositor-managed interactive moves using GLFW's current input serial.
+set(GLFW_WAYLAND_MOVE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/glfw-wayland-move.patch")
+set(GLFW_WAYLAND_MOVE_MARKER "${glfw_SOURCE_DIR}/.dizui-wayland-move-patched")
+if(NOT EXISTS "${GLFW_WAYLAND_MOVE_MARKER}")
+    execute_process(
+        COMMAND git apply --whitespace=nowarn "${GLFW_WAYLAND_MOVE_PATCH}"
+        WORKING_DIRECTORY "${glfw_SOURCE_DIR}"
+        RESULT_VARIABLE GLFW_WAYLAND_MOVE_PATCH_RESULT
+        ERROR_VARIABLE GLFW_WAYLAND_MOVE_PATCH_ERROR
+    )
+    if(NOT GLFW_WAYLAND_MOVE_PATCH_RESULT EQUAL 0)
+        message(FATAL_ERROR "Unable to apply the GLFW Wayland move patch: ${GLFW_WAYLAND_MOVE_PATCH_ERROR}")
+    endif()
+    file(WRITE "${GLFW_WAYLAND_MOVE_MARKER}" "patched\n")
+endif()
+
 # --- Fetch ImGui (docking branch) ---
 FetchContent_Declare(
     imgui
@@ -92,6 +109,9 @@ target_compile_definitions(dizui PRIVATE
     DIZUI_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
     DIZUI_VERSION="${PROJECT_VERSION}"
 )
+if(GLFW_BUILD_WAYLAND)
+    target_compile_definitions(dizui PRIVATE DIZUI_GLFW_WAYLAND)
+endif()
 
 target_include_directories(dizui PRIVATE include)
 

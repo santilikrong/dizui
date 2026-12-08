@@ -9,10 +9,16 @@ public:
     ~WindowManager();
 
     bool shouldClose() const;
+    bool usesCustomTitleBar() const;
+    void closeWindow();
+    void minimizeWindow();
+    void toggleMaximizeWindow();
+    void requestWindowMove();
     void swapBuffers();
     void pollEvents();
     GLFWwindow* getNativeWindow() const { return m_window; }
 
 private:
     GLFWwindow* m_window = nullptr;
+    bool m_usesCustomTitleBar = false;
 };

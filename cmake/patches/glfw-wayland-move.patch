@@ -1,0 +1,107 @@
+diff --git a/include/GLFW/glfw3native.h b/include/GLFW/glfw3native.h
+index 92f0d324..65e58915 100644
+--- a/include/GLFW/glfw3native.h
++++ b/include/GLFW/glfw3native.h
+@@ -531,6 +531,13 @@ GLFWAPI struct wl_output* glfwGetWaylandMonitor(GLFWmonitor* monitor);
+  *  @ingroup native
+  */
+ GLFWAPI struct wl_surface* glfwGetWaylandWindow(GLFWwindow* window);
++
++/*! @brief Requests that the Wayland compositor interactively move a window.
++ *
++ *  This must be called in response to a user input event, such as a mouse
++ *  button press.  It is intended for custom client-side title bars.
++ */
++GLFWAPI void glfwRequestWindowMoveWayland(GLFWwindow* window);
+ #endif
+ 
+ #if defined(GLFW_EXPOSE_NATIVE_EGL)
+diff --git a/src/wl_init.c b/src/wl_init.c
+index 3aff476d..bb387cd0 100644
+--- a/src/wl_init.c
++++ b/src/wl_init.c
+@@ -770,6 +770,8 @@ int _glfwInitWayland(void)
+             _glfwPlatformGetModuleSymbol(_glfw.wl.libdecor.handle, "libdecor_frame_set_maximized");
+         _glfw.wl.libdecor.libdecor_frame_unset_maximized_ = (PFN_libdecor_frame_unset_maximized)
+             _glfwPlatformGetModuleSymbol(_glfw.wl.libdecor.handle, "libdecor_frame_unset_maximized");
++        _glfw.wl.libdecor.libdecor_frame_move_ = (PFN_libdecor_frame_move)
++            _glfwPlatformGetModuleSymbol(_glfw.wl.libdecor.handle, "libdecor_frame_move");
+         _glfw.wl.libdecor.libdecor_frame_set_capabilities_ = (PFN_libdecor_frame_set_capabilities)
+             _glfwPlatformGetModuleSymbol(_glfw.wl.libdecor.handle, "libdecor_frame_set_capabilities");
+         _glfw.wl.libdecor.libdecor_frame_unset_capabilities_ = (PFN_libdecor_frame_unset_capabilities)
+@@ -804,6 +806,7 @@ int _glfwInitWayland(void)
+             !_glfw.wl.libdecor.libdecor_frame_set_max_content_size_ ||
+             !_glfw.wl.libdecor.libdecor_frame_set_maximized_ ||
+             !_glfw.wl.libdecor.libdecor_frame_unset_maximized_ ||
++            !_glfw.wl.libdecor.libdecor_frame_move_ ||
+             !_glfw.wl.libdecor.libdecor_frame_set_capabilities_ ||
+             !_glfw.wl.libdecor.libdecor_frame_unset_capabilities_ ||
+             !_glfw.wl.libdecor.libdecor_frame_set_visibility_ ||
+diff --git a/src/wl_platform.h b/src/wl_platform.h
+index 149cd241..1c31d705 100644
+--- a/src/wl_platform.h
++++ b/src/wl_platform.h
+@@ -30,6 +30,8 @@
+ 
+ #include <stdbool.h>
+ 
++struct wl_seat;
++
+ typedef VkFlags VkWaylandSurfaceCreateFlagsKHR;
+ 
+ typedef struct VkWaylandSurfaceCreateInfoKHR
+@@ -291,6 +293,7 @@ typedef void (* PFN_libdecor_frame_set_min_content_size)(struct libdecor_frame*,
+ typedef void (* PFN_libdecor_frame_set_max_content_size)(struct libdecor_frame*,int,int);
+ typedef void (* PFN_libdecor_frame_set_maximized)(struct libdecor_frame*);
+ typedef void (* PFN_libdecor_frame_unset_maximized)(struct libdecor_frame*);
++typedef void (* PFN_libdecor_frame_move)(struct libdecor_frame*,struct wl_seat*,uint32_t);
+ typedef void (* PFN_libdecor_frame_set_capabilities)(struct libdecor_frame*,enum libdecor_capabilities);
+ typedef void (* PFN_libdecor_frame_unset_capabilities)(struct libdecor_frame*,enum libdecor_capabilities);
+ typedef void (* PFN_libdecor_frame_set_visibility)(struct libdecor_frame*,bool visible);
+@@ -316,6 +319,7 @@ typedef void (* PFN_libdecor_state_free)(struct libdecor_state*);
+ #define libdecor_frame_set_max_content_size _glfw.wl.libdecor.libdecor_frame_set_max_content_size_
+ #define libdecor_frame_set_maximized _glfw.wl.libdecor.libdecor_frame_set_maximized_
+ #define libdecor_frame_unset_maximized _glfw.wl.libdecor.libdecor_frame_unset_maximized_
++#define libdecor_frame_move _glfw.wl.libdecor.libdecor_frame_move_
+ #define libdecor_frame_set_capabilities _glfw.wl.libdecor.libdecor_frame_set_capabilities_
+ #define libdecor_frame_unset_capabilities _glfw.wl.libdecor.libdecor_frame_unset_capabilities_
+ #define libdecor_frame_set_visibility _glfw.wl.libdecor.libdecor_frame_set_visibility_
+@@ -572,6 +576,7 @@ typedef struct _GLFWlibraryWayland
+         PFN_libdecor_frame_set_max_content_size libdecor_frame_set_max_content_size_;
+         PFN_libdecor_frame_set_maximized libdecor_frame_set_maximized_;
+         PFN_libdecor_frame_unset_maximized libdecor_frame_unset_maximized_;
++        PFN_libdecor_frame_move libdecor_frame_move_;
+         PFN_libdecor_frame_set_capabilities libdecor_frame_set_capabilities_;
+         PFN_libdecor_frame_unset_capabilities libdecor_frame_unset_capabilities_;
+         PFN_libdecor_frame_set_visibility libdecor_frame_set_visibility_;
+diff --git a/src/wl_window.c b/src/wl_window.c
+index 5b491ffb..bbcad74a 100644
+--- a/src/wl_window.c
++++ b/src/wl_window.c
+@@ -3304,5 +3304,26 @@ GLFWAPI struct wl_surface* glfwGetWaylandWindow(GLFWwindow* handle)
+     return window->wl.surface;
+ }
+ 
++GLFWAPI void glfwRequestWindowMoveWayland(GLFWwindow* handle)
++{
++    _GLFWwindow* window = (_GLFWwindow*) handle;
++    _GLFW_REQUIRE_INIT();
++
++    if (_glfw.platform.platformID != GLFW_PLATFORM_WAYLAND)
++    {
++        _glfwInputError(GLFW_PLATFORM_UNAVAILABLE,
++                        "Wayland: Platform not initialized");
++        return;
++    }
++
++    if (!_glfw.wl.seat || !_glfw.wl.serial)
++        return;
++
++    if (window->wl.libdecor.frame)
++        libdecor_frame_move(window->wl.libdecor.frame, _glfw.wl.seat, _glfw.wl.serial);
++    else if (window->wl.xdg.toplevel)
++        xdg_toplevel_move(window->wl.xdg.toplevel, _glfw.wl.seat, _glfw.wl.serial);
++}
++
+ #endif // _GLFW_WAYLAND
+ 
