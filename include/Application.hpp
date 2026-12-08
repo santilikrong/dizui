@@ -21,6 +21,7 @@
 #include <mutex>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <unordered_set>
 
 namespace ed = ax::NodeEditor;
@@ -184,12 +185,47 @@ private:
         nlohmann::json visualState;
     };
 
+    struct ProjectHistorySnapshot
+    {
+        std::optional<cppsqlx::DataIntegrationProject> project;
+        std::string projectName;
+        std::string projectFilePath;
+        std::string selectedGateway;
+        std::string selectedContext;
+        std::vector<SavedQuery> savedQueries;
+        std::vector<cppsqlx::Task> savedTasks;
+        std::vector<SavedWorkflow> savedWorkflows;
+        nlohmann::json activeQueryState;
+        std::string activeQueryName;
+        std::string activeQueryDescription;
+        nlohmann::json activeWorkflowState;
+        std::string activeWorkflowName;
+        std::string activeWorkflowDescription;
+        bool workflowForEachEnabled = false;
+        std::string workflowForEachVariable;
+        std::string workflowForEachValues;
+        std::string rawSql;
+    };
+
+    struct ProjectHistoryEntry
+    {
+        std::string label;
+        ProjectHistorySnapshot before;
+        ProjectHistorySnapshot after;
+    };
+
     enum class AppTheme
     {
         DarkModern,
         Light,
         Nord,
-        Dracula
+        Dracula,
+        Gruvbox,
+        SolarizedLight,
+        HighContrast,
+        TokyoNight,
+        CatppuccinMocha,
+        Monokai
     };
 
     // =========================================================================
@@ -201,8 +237,10 @@ private:
     void handleGlobalShortcuts();
     void formatSqlEditorBuffer();
     void copyCompiledSqlToClipboard();
+    void copySqlEditorSelectionToClipboard();
     void syncCompiledSqlToEditor();
     void renderMainMenuBar();
+    void renderCustomWindowControls();
     void renderFileMenu();
     void renderEditMenu();
     void renderViewMenu();
@@ -418,6 +456,14 @@ private:
     void loadQueryIntoVisualDesigner(const SavedQuery &savedQuery);
     void loadWorkflowIntoVisualDesigner(const SavedWorkflow &savedWorkflow);
     void createNewProject(const std::string &projectName = "Nouveau_Projet");
+    ProjectHistorySnapshot captureProjectHistorySnapshot();
+    void restoreProjectHistorySnapshot(const ProjectHistorySnapshot &snapshot);
+    void recordProjectHistoryAction(const std::string &label, ProjectHistorySnapshot before);
+    bool undoProjectHistory();
+    bool redoProjectHistory();
+    void clearProjectHistory();
+    std::string nextUndoLabel() const;
+    std::string nextRedoLabel() const;
 
     // =========================================================================
     // 4. ATTRIBUTS MEMBRES (ÉTAT DE L'APPLICATION)
@@ -445,6 +491,11 @@ private:
     std::vector<SavedQuery> m_savedQueries;
     std::vector<cppsqlx::Task> m_savedTasks;
     std::vector<SavedWorkflow> m_savedWorkflows;
+    std::vector<ProjectHistoryEntry> m_projectHistory;
+    size_t m_projectHistoryCursor = 0;
+    static constexpr size_t kMaxProjectHistoryEntries = 50;
+    std::optional<ProjectHistorySnapshot> m_pendingQueryMoveHistory;
+    std::optional<ProjectHistorySnapshot> m_pendingWorkflowMoveHistory;
 
     // État du canevas Query Designer
     std::vector<VisualQueryNode> m_visualQueryNodes;
@@ -617,6 +668,8 @@ private:
 
     // Autocomplétion dans l'éditeur SQL texte
     int m_sqlEditorCursorPos = 0;
+    int m_sqlEditorSelectionStart = 0;
+    int m_sqlEditorSelectionEnd = 0;
     bool m_showSqlAutocomplete = false;
     int m_sqlAutocompleteSelectedIdx = 0;
     std::string m_sqlPendingInsertion = "";

@@ -21,9 +21,17 @@ public:
         return inst;
     }
 
-    bool loadLanguage(AppLanguage lang, const std::string &localesDir = "assets/locales")
+    bool loadLanguage(AppLanguage lang, std::string localesDir = {})
     {
         m_currentLang = lang;
+        if (localesDir.empty())
+        {
+#ifdef DIZUI_ASSETS_DIR
+            localesDir = std::string(DIZUI_ASSETS_DIR) + "/locales";
+#else
+            localesDir = "assets/locales";
+#endif
+        }
         std::string filename = (lang == AppLanguage::FR) ? "/fr.json" : "/en.json";
         std::ifstream file(localesDir + filename);
         if (!file.is_open())
@@ -34,6 +42,7 @@ public:
             nlohmann::json j;
             file >> j;
             m_translations.clear();
+            m_missingTranslations.clear();
             for (auto &[key, val] : j.items())
             {
                 if (val.is_string())
@@ -53,7 +62,11 @@ public:
         auto it = m_translations.find(key);
         if (it != m_translations.end())
             return it->second.c_str();
-        return key.c_str(); // Repli sécurisé sur la clé brute si absente
+        // Keep fallback strings alive: returning key.c_str() here would expose a
+        // pointer to the caller's temporary std::string.
+        auto [missingIt, inserted] = m_missingTranslations.emplace(key, key);
+        (void)inserted;
+        return missingIt->second.c_str();
     }
 
     AppLanguage currentLanguage() const { return m_currentLang; }
@@ -62,6 +75,7 @@ private:
     Localization() = default;
     AppLanguage m_currentLang = AppLanguage::FR;
     std::unordered_map<std::string, std::string> m_translations;
+    mutable std::unordered_map<std::string, std::string> m_missingTranslations;
 };
 
 // Raccourci global pratique pour les appels ImGui

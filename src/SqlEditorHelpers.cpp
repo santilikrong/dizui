@@ -347,6 +347,10 @@ namespace dizui::sql
         }
         if (userData->cursorPos)
             *userData->cursorPos = data->CursorPos;
+        if (userData->selectionStart)
+            *userData->selectionStart = data->SelectionStart;
+        if (userData->selectionEnd)
+            *userData->selectionEnd = data->SelectionEnd;
         return 0;
     }
 }

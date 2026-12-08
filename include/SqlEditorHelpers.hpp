@@ -9,6 +9,8 @@ namespace dizui::sql
     struct SqlEditorCallbackUserData
     {
         int *cursorPos = nullptr;
+        int *selectionStart = nullptr;
+        int *selectionEnd = nullptr;
         std::string *pendingInsertion = nullptr;
         int replaceStart = 0;
         int replaceEnd = 0;

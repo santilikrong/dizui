@@ -137,11 +137,15 @@ void Application::renderWorkflowToolbar()
     ImGui::SetCursorPosY(target_buttons_y);
     if (dizui::icons::button(ICON_LC_TRASH, "", "###WorkflowClear", ImVec2(32.0f, 28.0f)))
     {
+        const bool hasCanvasState = !m_workflowNodes.empty() || !m_workflowLinks.empty();
+        auto historyBefore = hasCanvasState ? std::optional<ProjectHistorySnapshot>(captureProjectHistorySnapshot()) : std::nullopt;
         m_workflowNodes.clear();
         m_workflowLinks.clear();
         std::lock_guard<std::mutex> lock(m_workflowStatusMutex);
         m_liveJobStatuses.clear();
         m_liveJobMessages.clear();
+        if (historyBefore)
+            recordProjectHistoryAction(tr("history.clear_workflow_canvas"), std::move(*historyBefore));
     }
     ImGui::SetItemTooltip("%s", tr("wf_toolbar.clear_tooltip"));
 
@@ -191,6 +195,7 @@ void Application::renderWorkflowCanvas()
     if (has_pending_drop)
     {
         has_pending_drop = false;
+        auto historyBefore = captureProjectHistorySnapshot();
         ImVec2 canvas_pos = ed::ScreenToCanvas(pending_mouse_pos);
 
         uintptr_t maxNodeId = 2000;
@@ -207,6 +212,7 @@ void Application::renderWorkflowCanvas()
             true,
             maxNodeId * 10,
             (maxNodeId * 10) + 1});
+        recordProjectHistoryAction(tr("history.add_workflow_node"), std::move(historyBefore));
     }
 
     // 2. Synchronisation thread-safe des statuts d'exécution
@@ -405,6 +411,7 @@ void Application::renderWorkflowCanvas()
         {
             if (ed::AcceptNewItem(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), 2.5f))
             {
+                auto historyBefore = captureProjectHistorySnapshot();
                 uintptr_t maxLinkId = 5000;
                 for (const auto &existingLink : m_workflowLinks)
                 {
@@ -412,6 +419,7 @@ void Application::renderWorkflowCanvas()
                         maxLinkId = existingLink.id + 1;
                 }
                 m_workflowLinks.push_back(WorkflowJobLink{maxLinkId, startPin.Get(), endPin.Get()});
+                recordProjectHistoryAction(tr("history.connect_workflow_nodes"), std::move(historyBefore));
             }
         }
     }
@@ -423,14 +431,26 @@ void Application::renderWorkflowCanvas()
         {
             if (ed::AcceptDeletedItem())
             {
+                auto historyBefore = captureProjectHistorySnapshot();
                 std::erase_if(m_workflowNodes, [deletedNodeId](const WorkflowJobNode &n)
                               { return n.id == deletedNodeId.Get(); });
                 std::erase_if(m_workflowLinks, [deletedNodeId](const WorkflowJobLink &l)
                               { return (l.startPinId / 10 == deletedNodeId.Get()) || (l.endPinId / 10 == deletedNodeId.Get()); });
+                recordProjectHistoryAction(tr("history.delete_workflow_node"), std::move(historyBefore));
             }
         }
     }
     ed::EndDelete();
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ed::GetHoveredNode().Get() != 0)
+        m_pendingWorkflowMoveHistory = captureProjectHistorySnapshot();
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && m_pendingWorkflowMoveHistory)
+    {
+        ProjectHistorySnapshot before = std::move(*m_pendingWorkflowMoveHistory);
+        m_pendingWorkflowMoveHistory.reset();
+        const ProjectHistorySnapshot after = captureProjectHistorySnapshot();
+        if (before.activeWorkflowState != after.activeWorkflowState)
+            recordProjectHistoryAction(tr("history.move_workflow_node"), std::move(before));
+    }
     if (m_needsWorkflowCentering && !m_workflowNodes.empty())
     {
         ed::NavigateToContent(0.0f);
@@ -526,6 +546,7 @@ void Application::renderWorkflowModals()
         {
             if (strlen(m_saveWorkflowNameBuf) > 0)
             {
+                auto historyBefore = captureProjectHistorySnapshot();
                 strncpy(m_activeWorkflowNameBuf, m_saveWorkflowNameBuf, sizeof(m_activeWorkflowNameBuf) - 1);
                 m_activeWorkflowNameBuf[sizeof(m_activeWorkflowNameBuf) - 1] = '\0';
                 strncpy(m_activeWorkflowDescBuf, m_saveWorkflowDescBuf, sizeof(m_activeWorkflowDescBuf) - 1);
@@ -565,6 +586,7 @@ void Application::renderWorkflowModals()
                     *it = std::move(updatedWf);
                 else
                     m_savedWorkflows.push_back(std::move(updatedWf));
+                recordProjectHistoryAction(tr("history.save_workflow"), std::move(historyBefore));
 
                 m_showSaveWorkflowModal = false;
                 ImGui::CloseCurrentPopup();

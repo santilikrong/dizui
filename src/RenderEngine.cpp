@@ -6,11 +6,70 @@
 #include <imgui_impl_glfw.h>    // <-- INCLUSION FONDAMENTALE
 #include <imgui_impl_opengl3.h> // <-- INCLUSION FONDAMENTALE
 #include <GLFW/glfw3.h>
+#include <algorithm>
 #include <cmath>
+#include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <utility>
 #include <vector>
+
+namespace
+{
+    std::vector<RenderEngine::FontFile> detectSystemFonts()
+    {
+        std::vector<std::filesystem::path> directories;
+        if (const char *home = std::getenv("HOME"))
+        {
+#ifdef __APPLE__
+            directories.emplace_back(std::filesystem::path(home) / "Library/Fonts");
+#else
+            directories.emplace_back(std::filesystem::path(home) / ".local/share/fonts");
+            directories.emplace_back(std::filesystem::path(home) / ".fonts");
+#endif
+        }
+#ifdef __APPLE__
+        directories.emplace_back("/Library/Fonts");
+        directories.emplace_back("/System/Library/Fonts");
+        directories.emplace_back("/System/Library/Fonts/Supplemental");
+#else
+        directories.emplace_back("/usr/local/share/fonts");
+        directories.emplace_back("/usr/share/fonts");
+#endif
+
+        std::vector<RenderEngine::FontFile> fonts;
+        std::error_code ec;
+        for (const auto &directory : directories)
+        {
+            if (!std::filesystem::exists(directory, ec))
+                continue;
+            std::filesystem::recursive_directory_iterator it(directory,
+                std::filesystem::directory_options::skip_permission_denied, ec), end;
+            for (; it != end; it.increment(ec))
+            {
+                if (ec)
+                {
+                    ec.clear();
+                    continue;
+                }
+                if (!it->is_regular_file(ec))
+                    continue;
+                std::string extension = it->path().extension().string();
+                std::transform(extension.begin(), extension.end(), extension.begin(),
+                               [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                if (extension != ".ttf" && extension != ".otf" && extension != ".ttc")
+                    continue;
+                fonts.push_back({it->path().stem().string(), it->path().string()});
+            }
+        }
+        std::sort(fonts.begin(), fonts.end(), [](const auto &left, const auto &right)
+                  { return left.name < right.name || (left.name == right.name && left.path < right.path); });
+        fonts.erase(std::unique(fonts.begin(), fonts.end(), [](const auto &left, const auto &right)
+                                { return left.path == right.path; }), fonts.end());
+        return fonts;
+    }
+}
 
 RenderEngine::RenderEngine(GLFWwindow *window)
 {
@@ -58,6 +117,9 @@ RenderEngine::RenderEngine(GLFWwindow *window)
             break;
         }
     }
+
+    m_systemFonts = detectSystemFonts();
+    m_selectedFontPath = resolved_font_path;
 
 
     std::filesystem::path absolute_icon_path = std::filesystem::path(DIZUI_ASSETS_DIR) / "lucide.ttf";
@@ -261,4 +323,95 @@ void RenderEngine::endFrame(int display_w, int display_h)
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+    if (m_fontChangePending)
+    {
+        ImGui::GetIO().Fonts->Clear();
+        rebuildFontAtlas(m_pendingFontPath);
+        ImGui::GetIO().Fonts->Build();
+        m_selectedFontPath = m_pendingFontPath;
+        m_fontChangePending = false;
+    }
+}
+
+void RenderEngine::requestFontChange(const std::string &path)
+{
+    if (path == m_selectedFontPath)
+        return;
+    m_pendingFontPath = path;
+    m_fontChangePending = true;
+}
+
+void RenderEngine::rebuildFontAtlas(const std::string &path)
+{
+    ImGuiIO &io = ImGui::GetIO();
+    const std::filesystem::path iconPath = std::filesystem::path(DIZUI_ASSETS_DIR) / "lucide.ttf";
+    const bool hasLucide = std::filesystem::exists(iconPath) && std::filesystem::file_size(iconPath) > 0;
+    ImFontConfig iconsConfig;
+    iconsConfig.MergeMode = true;
+    iconsConfig.PixelSnapH = true;
+    iconsConfig.GlyphMinAdvanceX = 16.0f;
+    iconsConfig.GlyphOffset.y = 4.0f;
+    static const ImWchar iconsRanges[] = {ICON_MIN_LC, ICON_MAX_LC, 0};
+
+    ImFont *mainFont = path.empty() ? nullptr : io.Fonts->AddFontFromFileTTF(path.c_str(), 16.0f);
+    if (!mainFont)
+    {
+        ImFontConfig config;
+        config.SizePixels = 16.0f;
+        mainFont = io.Fonts->AddFontDefault(&config);
+    }
+    if (hasLucide && mainFont)
+        io.Fonts->AddFontFromFileTTF(iconPath.string().c_str(), 18.0f, &iconsConfig, iconsRanges);
+
+    ImFont *smallFont = path.empty() ? nullptr : io.Fonts->AddFontFromFileTTF(path.c_str(), 13.0f);
+    if (!smallFont)
+    {
+        ImFontConfig config;
+        config.SizePixels = 13.0f;
+        smallFont = io.Fonts->AddFontDefault(&config);
+    }
+    if (hasLucide && smallFont)
+        io.Fonts->AddFontFromFileTTF(iconPath.string().c_str(), 12.0f, &iconsConfig, iconsRanges);
+
+    std::vector<std::string> boldCandidates;
+    if (!path.empty())
+    {
+        std::string siblingBold = path;
+        const auto regularMarker = siblingBold.find("Regular");
+        if (regularMarker != std::string::npos)
+            siblingBold.replace(regularMarker, 7, "Bold");
+        else
+            siblingBold.clear();
+        if (!siblingBold.empty())
+            boldCandidates.push_back(std::move(siblingBold));
+    }
+#ifdef __APPLE__
+    boldCandidates.insert(boldCandidates.end(), {"/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+                                                  "/System/Library/Fonts/Supplemental/Helvetica Neue Bold.ttf"});
+#else
+    boldCandidates.insert(boldCandidates.end(), {"/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+                                                  "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"});
+#endif
+    ImFont *boldFont = nullptr;
+    for (const auto &candidate : boldCandidates)
+    {
+        if (std::filesystem::exists(candidate))
+        {
+            boldFont = io.Fonts->AddFontFromFileTTF(candidate.c_str(), 16.0f);
+            if (boldFont)
+                break;
+        }
+    }
+    if (!boldFont)
+    {
+        ImFontConfig config;
+        config.SizePixels = 16.0f;
+        boldFont = io.Fonts->AddFontDefault(&config);
+    }
+    if (hasLucide && boldFont)
+    {
+        iconsConfig.MergeMode = true;
+        io.Fonts->AddFontFromFileTTF(iconPath.string().c_str(), 18.0f, &iconsConfig, iconsRanges);
+    }
 }

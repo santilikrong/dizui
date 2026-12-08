@@ -6,11 +6,181 @@
 #include <fstream>
 #include <filesystem>
 #include <algorithm>
+#include <cstdio>
 #include <system_error>
 #include <stdexcept>
 #include <type_traits>
 
 namespace ed = ax::NodeEditor;
+
+Application::ProjectHistorySnapshot Application::captureProjectHistorySnapshot()
+{
+    ed::EditorContext *previousEditor = ed::GetCurrentEditor();
+    ProjectHistorySnapshot snapshot;
+    if (m_activeProject)
+        snapshot.project.emplace(*m_activeProject);
+    snapshot.projectName = m_currentProjectName;
+    snapshot.projectFilePath = m_currentProjectFilePath;
+    snapshot.selectedGateway = m_selectedGateway;
+    snapshot.selectedContext = m_selectedContext;
+    snapshot.savedQueries = m_savedQueries;
+    snapshot.savedTasks = m_savedTasks;
+    snapshot.savedWorkflows = m_savedWorkflows;
+    snapshot.activeQueryState = captureVisualQueryState();
+    snapshot.activeQueryName = m_saveQueryNameBuf;
+    snapshot.activeQueryDescription = m_saveQueryDescBuf;
+
+    snapshot.activeWorkflowState["nodes"] = nlohmann::json::array();
+    ed::SetCurrentEditor(m_workflowContext);
+    for (const auto &node : m_workflowNodes)
+    {
+        const ImVec2 position = ed::GetNodePosition(node.id);
+        snapshot.activeWorkflowState["nodes"].push_back({{"id", node.id},
+                                                          {"taskName", node.taskName},
+                                                          {"x", position.x},
+                                                          {"y", position.y},
+                                                          {"inputPinId", node.inputPinId},
+                                                          {"outputPinId", node.outputPinId}});
+    }
+    ed::SetCurrentEditor(nullptr);
+    snapshot.activeWorkflowState["links"] = nlohmann::json::array();
+    for (const auto &link : m_workflowLinks)
+    {
+        snapshot.activeWorkflowState["links"].push_back({{"id", link.id},
+                                                          {"startPinId", link.startPinId},
+                                                          {"endPinId", link.endPinId}});
+    }
+    snapshot.activeWorkflowName = m_activeWorkflowNameBuf;
+    snapshot.activeWorkflowDescription = m_activeWorkflowDescBuf;
+    snapshot.workflowForEachEnabled = m_workflowForEachEnabled;
+    snapshot.workflowForEachVariable = m_workflowForEachVariableBuf;
+    snapshot.workflowForEachValues = m_workflowForEachValuesBuf;
+    snapshot.rawSql = m_rawSqlEditorBuf.data();
+    ed::SetCurrentEditor(previousEditor);
+    return snapshot;
+}
+
+void Application::restoreProjectHistorySnapshot(const ProjectHistorySnapshot &snapshot)
+{
+    m_pendingQueryMoveHistory.reset();
+    m_pendingWorkflowMoveHistory.reset();
+    if (snapshot.project)
+        m_activeProject = std::make_unique<cppsqlx::DataIntegrationProject>(*snapshot.project);
+    else
+        m_activeProject.reset();
+
+    m_currentProjectName = snapshot.projectName;
+    m_currentProjectFilePath = snapshot.projectFilePath;
+    m_selectedGateway = snapshot.selectedGateway;
+    m_selectedContext = snapshot.selectedContext;
+    m_savedQueries = snapshot.savedQueries;
+    m_savedTasks = snapshot.savedTasks;
+    m_savedWorkflows = snapshot.savedWorkflows;
+    if (m_activeProject)
+    {
+        m_activeProject->tasks().clear();
+        m_activeProject->workflows().clear();
+        for (const auto &task : m_savedTasks)
+            m_activeProject->addTask(task);
+        for (const auto &workflow : m_savedWorkflows)
+        {
+            try
+            {
+                auto parsed = cppsqlx::Workflow::fromJSON(nlohmann::json::parse(workflow.jsonPreview));
+                if (parsed)
+                    m_activeProject->addWorkflow(std::move(*parsed));
+            }
+            catch (const std::exception &)
+            {
+            }
+        }
+        m_activeProject->resolveDependencies();
+    }
+
+    SavedQuery activeQuery;
+    activeQuery.name = snapshot.activeQueryName;
+    activeQuery.description = snapshot.activeQueryDescription;
+    activeQuery.visualState = snapshot.activeQueryState;
+    loadQueryIntoVisualDesigner(activeQuery);
+
+    SavedWorkflow activeWorkflow;
+    activeWorkflow.name = snapshot.activeWorkflowName;
+    activeWorkflow.description = snapshot.activeWorkflowDescription;
+    activeWorkflow.visualState = snapshot.activeWorkflowState;
+    loadWorkflowIntoVisualDesigner(activeWorkflow);
+    m_workflowForEachEnabled = snapshot.workflowForEachEnabled;
+    std::snprintf(m_workflowForEachVariableBuf, sizeof(m_workflowForEachVariableBuf), "%s",
+                  snapshot.workflowForEachVariable.c_str());
+    std::snprintf(m_workflowForEachValuesBuf, sizeof(m_workflowForEachValuesBuf), "%s",
+                  snapshot.workflowForEachValues.c_str());
+    std::snprintf(m_rawSqlEditorBuf.data(), m_rawSqlEditorBuf.size(), "%s", snapshot.rawSql.c_str());
+
+    m_queryResultHeaders.clear();
+    m_queryResultRows.clear();
+    m_executionError.clear();
+    m_compiledSQLPreview.clear();
+    m_needsWorkflowCentering = false;
+
+    if (GLFWwindow *window = glfwGetCurrentContext())
+    {
+        const std::string title = m_currentProjectFilePath.empty()
+                                      ? "dizui Studio - " + m_currentProjectName
+                                      : "dizui Studio - " + m_currentProjectName + " [" + m_currentProjectFilePath + "]";
+        glfwSetWindowTitle(window, title.c_str());
+    }
+}
+
+void Application::recordProjectHistoryAction(const std::string &label, ProjectHistorySnapshot before)
+{
+    ProjectHistorySnapshot after = captureProjectHistorySnapshot();
+    if (m_projectHistoryCursor < m_projectHistory.size())
+        m_projectHistory.erase(m_projectHistory.begin() + static_cast<std::ptrdiff_t>(m_projectHistoryCursor),
+                               m_projectHistory.end());
+
+    m_projectHistory.push_back(ProjectHistoryEntry{label, std::move(before), std::move(after)});
+    m_projectHistoryCursor = m_projectHistory.size();
+    if (m_projectHistory.size() > kMaxProjectHistoryEntries)
+    {
+        m_projectHistory.erase(m_projectHistory.begin());
+        --m_projectHistoryCursor;
+    }
+}
+
+bool Application::undoProjectHistory()
+{
+    if (m_projectHistoryCursor == 0)
+        return false;
+    --m_projectHistoryCursor;
+    restoreProjectHistorySnapshot(m_projectHistory[m_projectHistoryCursor].before);
+    return true;
+}
+
+bool Application::redoProjectHistory()
+{
+    if (m_projectHistoryCursor >= m_projectHistory.size())
+        return false;
+    restoreProjectHistorySnapshot(m_projectHistory[m_projectHistoryCursor].after);
+    ++m_projectHistoryCursor;
+    return true;
+}
+
+void Application::clearProjectHistory()
+{
+    m_projectHistory.clear();
+    m_projectHistoryCursor = 0;
+    m_pendingQueryMoveHistory.reset();
+    m_pendingWorkflowMoveHistory.reset();
+}
+
+std::string Application::nextUndoLabel() const
+{
+    return m_projectHistoryCursor > 0 ? m_projectHistory[m_projectHistoryCursor - 1].label : std::string{};
+}
+
+std::string Application::nextRedoLabel() const
+{
+    return m_projectHistoryCursor < m_projectHistory.size() ? m_projectHistory[m_projectHistoryCursor].label : std::string{};
+}
 
 nlohmann::json Application::serializeFullProjectToJSON()
 {
@@ -18,12 +188,14 @@ nlohmann::json Application::serializeFullProjectToJSON()
 
     if (m_activeProject)
     {
-        // The editor catalogs are authoritative; remove deleted items before syncing.
-        m_activeProject->tasks().clear();
-        m_activeProject->workflows().clear();
+        // The editor catalogs are authoritative; sync them on a copy so history
+        // snapshots and save preparation never mutate the live project.
+        auto projectToSerialize = std::make_unique<cppsqlx::DataIntegrationProject>(*m_activeProject);
+        projectToSerialize->tasks().clear();
+        projectToSerialize->workflows().clear();
         for (const auto &task : m_savedTasks)
         {
-            m_activeProject->addTask(task);
+            projectToSerialize->addTask(task);
         }
 
         for (const auto &wf : m_savedWorkflows)
@@ -32,11 +204,11 @@ nlohmann::json Application::serializeFullProjectToJSON()
             auto wfRes = cppsqlx::Workflow::fromJSON(wfJson);
             if (!wfRes)
                 throw std::runtime_error("Workflow '" + wf.name + "' is invalid: " + wfRes.error());
-            m_activeProject->addWorkflow(std::move(*wfRes));
+            projectToSerialize->addWorkflow(std::move(*wfRes));
         }
 
         // 2. Sérialisation officielle complète (connexions, datasets, requêtes, tâches, jobs, workflows)
-        rootJson = m_activeProject->toJSON();
+        rootJson = projectToSerialize->toJSON();
     }
 
     // 3. Ajout des métadonnées d'interface et des graphes visuels (positions, broches et câbles)
@@ -314,6 +486,7 @@ bool Application::loadProjectFromFile(const std::string &filePath)
         }
 
         m_activeProject = std::move(loadedProject);
+        clearProjectHistory();
         m_currentProjectFilePath = filePath;
         m_currentProjectName = m_activeProject->name();
         m_savedQueries = std::move(loadedQueries);
@@ -354,6 +527,7 @@ bool Application::loadProjectFromFile(const std::string &filePath)
 
 void Application::createNewProject(const std::string &projectName)
 {
+    clearProjectHistory();
     m_activeProject = std::make_unique<cppsqlx::DataIntegrationProject>();
     m_activeProject->setName(projectName);
 

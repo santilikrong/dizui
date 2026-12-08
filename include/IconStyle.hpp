@@ -3,6 +3,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace dizui::icons
@@ -40,10 +41,20 @@ inline void drawDisabledIconLabel(const char *glyph, const char *label)
     drawIconLabel(glyph, label, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
 }
 
-inline bool button(const char *glyph, const char *label, const char *id, ImVec2 size)
+inline std::string reserveIconColumn(const char *label, float extraWidth = 2.0f)
 {
     const float fontSize = ImGui::GetFontSize();
-    const ImVec2 iconSize = ImGui::CalcTextSize(glyph);
+    const float spaceWidth = std::max(ImGui::CalcTextSize(" ").x, fontSize * 0.25f);
+    const float neededWidth = fontSize + ImGui::GetStyle().ItemInnerSpacing.x + extraWidth;
+    const int spaceCount = static_cast<int>(std::ceil(neededWidth / spaceWidth));
+    return std::string(static_cast<size_t>(spaceCount), ' ') + label;
+}
+
+inline bool button(const char *glyph, const char *label, const char *id, ImVec2 size, float glyphScale = 1.0f)
+{
+    const float fontSize = ImGui::GetFontSize();
+    const ImVec2 baseIconSize = ImGui::CalcTextSize(glyph);
+    const ImVec2 iconSize(baseIconSize.x * glyphScale, baseIconSize.y * glyphScale);
     const ImVec2 labelSize = label && *label ? ImGui::CalcTextSize(label) : ImVec2(0.0f, 0.0f);
     const float gap = labelSize.x > 0.0f ? std::max(ImGui::GetStyle().ItemInnerSpacing.x, 6.0f) : 0.0f;
     const float contentWidth = iconSize.x + gap + labelSize.x;
@@ -60,7 +71,7 @@ inline bool button(const char *glyph, const char *label, const char *id, ImVec2 
     const ImVec2 max = ImGui::GetItemRectMax();
     const float x = min.x + (max.x - min.x - contentWidth) * 0.5f;
     const float y = min.y + (max.y - min.y - fontSize) * 0.5f;
-    drawGlyph(glyph, ImVec2(x, y), fontSize);
+    drawGlyph(glyph, ImVec2(x, min.y + (max.y - min.y - fontSize * glyphScale) * 0.5f), fontSize * glyphScale);
     if (labelSize.x > 0.0f)
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), fontSize, ImVec2(x + iconSize.x + gap, y),
                                             ImGui::GetColorU32(ImGuiCol_Text), label);
@@ -75,11 +86,11 @@ inline bool smallButton(const char *glyph, const char *id)
 inline bool selectable(const char *glyph, const char *label, const char *id, bool selected = false,
                        ImGuiSelectableFlags flags = 0, ImVec2 size = ImVec2(0.0f, 0.0f))
 {
-    const std::string reservedLabel = std::string("   ") + label + id;
-    const bool activated = ImGui::Selectable(reservedLabel.c_str(), selected, flags, size);
-    const ImVec2 min = ImGui::GetItemRectMin();
     const float glyphSize = ImGui::GetFontSize();
     const ImVec2 padding = ImGui::GetStyle().FramePadding;
+    const std::string fullLabel = reserveIconColumn(label) + id;
+    const bool activated = ImGui::Selectable(fullLabel.c_str(), selected, flags, size);
+    const ImVec2 min = ImGui::GetItemRectMin();
     drawGlyph(glyph, ImVec2(min.x + padding.x, min.y + (ImGui::GetItemRectSize().y - glyphSize) * 0.5f), glyphSize);
     return activated;
 }
@@ -87,7 +98,7 @@ inline bool selectable(const char *glyph, const char *label, const char *id, boo
 inline bool menuItem(const char *glyph, const char *label, const char *shortcut = nullptr,
                      bool selected = false, bool enabled = true)
 {
-    const std::string spacedLabel = std::string("    ") + label;
+    const std::string spacedLabel = reserveIconColumn(label, 16.0f);
     if (selected)
         ImGui::PushStyleColor(ImGuiCol_Text, Latte);
     const bool activated = ImGui::MenuItem(spacedLabel.c_str(), shortcut, selected, enabled);
@@ -115,7 +126,7 @@ inline bool beginMenu(const char *label, bool enabled = true)
 
 inline bool beginMenu(const char *glyph, const char *label, bool enabled = true)
 {
-    const std::string spacedLabel = std::string("    ") + label;
+    const std::string spacedLabel = reserveIconColumn(label, 16.0f);
     const ImGuiID id = ImGui::GetCurrentWindow()->GetID(spacedLabel.c_str());
     const bool selected = ImGui::IsPopupOpen(id, ImGuiPopupFlags_None);
     if (selected)
@@ -134,7 +145,7 @@ inline bool beginMenu(const char *glyph, const char *label, bool enabled = true)
 inline bool beginTabItem(const char *glyph, const char *label, const char *id, bool *open = nullptr,
                          ImGuiTabItemFlags flags = 0)
 {
-    const std::string paddedLabel = std::string("   ") + label + id;
+    const std::string paddedLabel = reserveIconColumn(label) + id;
     const bool visible = ImGui::BeginTabItem(paddedLabel.c_str(), open, flags);
     const ImVec2 min = ImGui::GetItemRectMin();
     const float glyphSize = ImGui::GetFontSize();

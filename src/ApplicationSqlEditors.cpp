@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <sstream>
@@ -318,12 +319,17 @@ void Application::renderQueryTextEditor()
 
     dizui::sql::SqlEditorCallbackUserData cbData{
         &m_sqlEditorCursorPos,
+        &m_sqlEditorSelectionStart,
+        &m_sqlEditorSelectionEnd,
         &m_sqlPendingInsertion,
         m_sqlReplaceStartPos,
         m_sqlReplaceEndPos};
 
     ImGuiInputTextFlags editorFlags = ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_CallbackAlways;
+    const ImVec2 baseFramePad = ImGui::GetStyle().FramePadding;
+    const ImVec2 editorFramePad(48.0f, baseFramePad.y);
 
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, editorFramePad);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     bool textModified = ImGui::InputTextMultiline(
         "##RawSqlTextEditor",
@@ -334,8 +340,16 @@ void Application::renderQueryTextEditor()
         dizui::sql::sqlTextEditorCallback,
         &cbData);
     ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
 
     bool isEditorFocused = ImGui::IsItemFocused();
+
+    bool copyModifier = ImGui::GetIO().KeyCtrl;
+#ifdef __APPLE__
+    copyModifier = ImGui::GetIO().KeySuper;
+#endif
+    if (isEditorFocused && copyModifier && ImGui::IsKeyPressed(ImGuiKey_C, false))
+        copySqlEditorSelectionToClipboard();
 
     if (isEditorFocused && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Enter, false))
     {
@@ -361,7 +375,7 @@ void Application::renderQueryTextEditor()
     // Superposition de la coloration syntaxique synchronisée avec le scroll interne
     ImVec2 editorMin = ImGui::GetItemRectMin();
     ImVec2 editorMax = ImGui::GetItemRectMax();
-    ImVec2 framePad = ImGui::GetStyle().FramePadding;
+    ImVec2 framePad = editorFramePad;
 
     float scrollX = 0.0f;
     float scrollY = 0.0f;
@@ -381,6 +395,28 @@ void Application::renderQueryTextEditor()
 
     ImVec2 textStartPos(editorMin.x + framePad.x - scrollX, editorMin.y + framePad.y - scrollY);
     ImDrawList *drawList = ImGui::GetWindowDrawList();
+
+    // Fixed gutter on the left; only the SQL text scrolls horizontally.
+    const ImVec2 gutterMin(editorMin.x + baseFramePad.x, editorMin.y + baseFramePad.y);
+    const ImVec2 gutterMax(editorMin.x + framePad.x - 4.0f, editorMax.y - baseFramePad.y);
+    drawList->PushClipRect(gutterMin, gutterMax, true);
+    drawList->AddRectFilled(gutterMin, gutterMax, ImGui::GetColorU32(ImGuiCol_ChildBg));
+
+    const float lineHeight = ImGui::GetTextLineHeight();
+    const std::string sqlText(m_rawSqlEditorBuf.data());
+    const size_t lineCount = 1 + static_cast<size_t>(std::count(sqlText.begin(), sqlText.end(), '\n'));
+    const size_t firstVisibleLine = static_cast<size_t>(std::max(0.0f, std::floor(scrollY / lineHeight)));
+    const size_t visibleLineCount = static_cast<size_t>(std::ceil((editorMax.y - editorMin.y) / lineHeight)) + 2;
+    const size_t lastVisibleLine = std::min(lineCount, firstVisibleLine + visibleLineCount);
+    for (size_t line = firstVisibleLine; line < lastVisibleLine; ++line)
+    {
+        const std::string number = std::to_string(line + 1);
+        const ImVec2 numberSize = ImGui::CalcTextSize(number.c_str());
+        const ImVec2 numberPos(gutterMax.x - numberSize.x - 6.0f,
+                               textStartPos.y + static_cast<float>(line) * lineHeight);
+        drawList->AddText(numberPos, ImGui::GetColorU32(ImGuiCol_TextDisabled), number.c_str());
+    }
+    drawList->PopClipRect();
 
     drawList->PushClipRect(
         ImVec2(editorMin.x + framePad.x, editorMin.y + framePad.y),

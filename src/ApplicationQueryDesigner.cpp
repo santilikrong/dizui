@@ -242,6 +242,9 @@ void Application::renderQueryEditorToolbar()
     ImGui::SetCursorPosY(targetButtonsY);
     if (dizui::icons::button(ICON_LC_TRASH, "", "###QueryClear", ImVec2(32.0f, 28.0f)))
     {
+        const bool hasCanvasState = !m_visualQueryNodes.empty() || !m_visualQueryLinks.empty() ||
+                                    !m_visualQueryPredicates.empty() || !m_projectionItems.empty() || m_hasProjectionNode;
+        auto historyBefore = hasCanvasState ? std::optional<ProjectHistorySnapshot>(captureProjectHistorySnapshot()) : std::nullopt;
         m_visualQueryNodes.clear();
         m_visualQueryLinks.clear();
         m_visualQueryPredicates.clear();
@@ -252,6 +255,8 @@ void Application::renderQueryEditorToolbar()
         std::memset(m_saveQueryDescBuf, 0, sizeof(m_saveQueryDescBuf));
         m_projectionItems.clear();
         m_hasProjectionNode = false;
+        if (historyBefore)
+            recordProjectHistoryAction(tr("history.clear_query_canvas"), std::move(*historyBefore));
     }
     ImGui::SetItemTooltip("Effacer intégralement le canevas et réinitialiser l'espace");
 
@@ -511,6 +516,7 @@ void Application::renderSaveQueryModal()
         auto it = std::find_if(m_savedQueries.begin(), m_savedQueries.end(),
                                [&qName](const SavedQuery &q)
                                { return q.name == qName; });
+        auto historyBefore = captureProjectHistorySnapshot();
         if (it != m_savedQueries.end())
         {
             updatedQuery.folder = it->folder;
@@ -520,6 +526,7 @@ void Application::renderSaveQueryModal()
         {
             m_savedQueries.push_back(std::move(updatedQuery));
         }
+        recordProjectHistoryAction(tr("history.save_query"), std::move(historyBefore));
 
         m_showSaveQueryModal = false;
         ImGui::CloseCurrentPopup();
@@ -587,6 +594,17 @@ void Application::renderQueryCanvas(float canvas_height)
     renderCanvasJoinNodes();
     renderCanvasProjectionNode();
     handleCanvasActions();
+
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ed::GetHoveredNode().Get() != 0)
+        m_pendingQueryMoveHistory = captureProjectHistorySnapshot();
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && m_pendingQueryMoveHistory)
+    {
+        ProjectHistorySnapshot before = std::move(*m_pendingQueryMoveHistory);
+        m_pendingQueryMoveHistory.reset();
+        const ProjectHistorySnapshot after = captureProjectHistorySnapshot();
+        if (before.activeQueryState != after.activeQueryState)
+            recordProjectHistoryAction(tr("history.move_query_node"), std::move(before));
+    }
 
     if (m_needsQueryCentering && !m_visualQueryNodes.empty())
     {
@@ -723,16 +741,20 @@ void Application::handleCanvasInteraction()
 
     if (std::strcmp(payload->DataType, "DND_DATASET_NODE") == 0)
     {
+        auto historyBefore = captureProjectHistorySnapshot();
         std::string datasetName = static_cast<const char *>(payload->Data);
         uintptr_t newId = m_visualQueryNodes.size() + 100;
         m_visualQueryNodes.push_back(VisualQueryNode{newId, datasetName, canvasPos, true, datasetName, {}, false});
+        recordProjectHistoryAction(tr("history.add_query_node"), std::move(historyBefore));
     }
     else if (std::strcmp(payload->DataType, "DND_CTE_QUERY_NODE") == 0)
     {
+        auto historyBefore = captureProjectHistorySnapshot();
         std::string cteName = static_cast<const char *>(payload->Data);
         uintptr_t newId = m_visualQueryNodes.size() + 100;
         std::string defaultAlias = "cte_" + std::to_string(newId);
         m_visualQueryNodes.push_back(VisualQueryNode{newId, cteName, canvasPos, true, defaultAlias, {}, true});
+        recordProjectHistoryAction(tr("history.add_query_node"), std::move(historyBefore));
     }
     else if (std::strcmp(payload->DataType, "DND_PREDICATE_NODE") == 0)
     {
@@ -744,11 +766,13 @@ void Application::handleCanvasInteraction()
         }
         else
         {
+            auto historyBefore = captureProjectHistorySnapshot();
             uintptr_t newPredId = 200;
             m_visualQueryPredicates.push_back(VisualQueryPredicate{
                 newPredId, canvasPos, true,
                 newPredId + 500000, newPredId + 550000,
                 tr("common.choose_placeholder"), cppsqlx::SQLOperator::Equal, "", 0});
+            recordProjectHistoryAction(tr("history.add_query_node"), std::move(historyBefore));
         }
     }
 
@@ -770,6 +794,7 @@ void Application::handleCanvasActions()
 
             if (ed::AcceptNewItem(wireColor, 2.5f))
             {
+                auto historyBefore = captureProjectHistorySnapshot();
                 if (srcIsFilter || dstIsFilter)
                 {
                     uintptr_t tablePin = srcIsFilter ? pinDst : pinSrc;
@@ -785,6 +810,7 @@ void Application::handleCanvasActions()
                             pred.targetColumn = columnName;
                         }
                     }
+                    recordProjectHistoryAction(tr("history.connect_query_nodes"), std::move(historyBefore));
                 }
                 else
                 {
@@ -798,6 +824,7 @@ void Application::handleCanvasActions()
 
                     ed::SetNodePosition(newLink.centralNodeId, ImVec2(0.0f, 0.0f));
                     m_visualQueryLinks.push_back(std::move(newLink));
+                    recordProjectHistoryAction(tr("history.connect_query_nodes"), std::move(historyBefore));
                 }
             }
         }
@@ -811,6 +838,7 @@ void Application::handleCanvasActions()
         {
             if (ed::AcceptDeletedItem())
             {
+                auto historyBefore = captureProjectHistorySnapshot();
                 uintptr_t removedId = deletedNodeId.Get();
                 std::erase_if(m_visualQueryNodes, [removedId](const VisualQueryNode &node)
                               { return node.id == removedId; });
@@ -818,6 +846,7 @@ void Application::handleCanvasActions()
                               { return pred.id == removedId; });
                 std::erase_if(m_visualQueryLinks, [removedId](const VisualQueryLink &l)
                               { return (l.startPinId / 1000 == removedId) || (l.endPinId / 1000 == removedId) || (l.centralNodeId == removedId); });
+                recordProjectHistoryAction(tr("history.delete_query_node"), std::move(historyBefore));
             }
         }
     }
@@ -1317,12 +1346,18 @@ void Application::renderCanvasProjectionNode()
             ImGui::PopID();
         }
 
+        std::optional<ProjectHistorySnapshot> historyBefore;
+        if (indexMoveUp > 0 || indexMoveDown >= 0 || indexToDelete >= 0)
+            historyBefore = captureProjectHistorySnapshot();
+
         if (indexMoveUp > 0)
             std::swap(m_projectionItems[indexMoveUp], m_projectionItems[indexMoveUp - 1]);
         if (indexMoveDown >= 0)
             std::swap(m_projectionItems[indexMoveDown], m_projectionItems[indexMoveDown + 1]);
         if (indexToDelete >= 0)
             m_projectionItems.erase(m_projectionItems.begin() + indexToDelete);
+        if (historyBefore)
+            recordProjectHistoryAction(tr("history.edit_projection"), std::move(*historyBefore));
     }
 
     ImGui::EndGroup();

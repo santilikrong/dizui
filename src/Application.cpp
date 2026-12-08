@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iomanip>
+#include <span>
 #include <sstream>
 #include <unordered_set>
 
@@ -326,7 +327,7 @@ void Application::renderMainDockSpace()
         ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->WorkSize);
 
         ImGuiID dockMainId = dockspaceId;
-        ImGuiID dockLeftId = ImGui::DockBuilderSplitNode(dockMainId, ImGuiDir_Left, 0.04f, nullptr, &dockMainId);
+        ImGuiID dockLeftId = ImGui::DockBuilderSplitNode(dockMainId, ImGuiDir_Left, 0.03f, nullptr, &dockMainId);
         if (ImGuiDockNode *leftNode = ImGui::DockBuilderGetNode(dockLeftId))
             leftNode->LocalFlags |= ImGuiDockNodeFlags_NoTabBar | static_cast<int>(ImGuiDockNodeFlags_NoResize);
 
@@ -350,6 +351,15 @@ void Application::renderMainDockSpace()
         ImGui::DockBuilderDockWindow("Assistant IA (Ollama)###AiAssistantBottomPanel", dockBottomId);
 
         ImGui::DockBuilderFinish(dockspaceId);
+    }
+
+    // Keep the activity rail narrow even when the previous dock layout was
+    // restored from ImGui's ini file.
+    if (ImGuiDockNode *rootNode = ImGui::DockBuilderGetNode(dockspaceId);
+        rootNode && rootNode->SplitAxis == ImGuiAxis_X && rootNode->ChildNodes[0])
+    {
+        ImGuiDockNode *activityNode = rootNode->ChildNodes[0];
+        activityNode->SizeRef.x = std::max(64.0f, viewport->WorkSize.x * 0.024f);
     }
 
     ImGuiIO &io = ImGui::GetIO();
@@ -405,6 +415,19 @@ void Application::copyCompiledSqlToClipboard()
     addConsoleLog(tr("edit_menu.log_copied_clipboard"), LogLevel::Info);
 }
 
+void Application::copySqlEditorSelectionToClipboard()
+{
+    const std::string sql(m_rawSqlEditorBuf.data());
+    const int start = std::clamp(std::min(m_sqlEditorSelectionStart, m_sqlEditorSelectionEnd), 0,
+                                 static_cast<int>(sql.size()));
+    const int end = std::clamp(std::max(m_sqlEditorSelectionStart, m_sqlEditorSelectionEnd), 0,
+                               static_cast<int>(sql.size()));
+    if (start >= end)
+        return;
+    const std::string selected = sql.substr(static_cast<size_t>(start), static_cast<size_t>(end - start));
+    ImGui::SetClipboardText(selected.c_str());
+}
+
 void Application::syncCompiledSqlToEditor()
 {
     std::string compiledSql = dizui::sql::formatRawSqlQuery(compileVisualGraphToSelectQuery().toSQL());
@@ -415,6 +438,27 @@ void Application::syncCompiledSqlToEditor()
 void Application::handleGlobalShortcuts()
 {
     ImGuiIO &io = ImGui::GetIO();
+    bool historyModifier = io.KeyCtrl;
+#ifdef __APPLE__
+    historyModifier = io.KeySuper;
+#endif
+    if (historyModifier && !io.WantTextInput)
+    {
+        if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
+        {
+            if (io.KeyShift)
+                redoProjectHistory();
+            else
+                undoProjectHistory();
+            return;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
+        {
+            redoProjectHistory();
+            return;
+        }
+    }
+
     if (!io.KeyCtrl || !io.KeyShift)
         return;
 
@@ -489,9 +533,31 @@ void Application::renderEditMenu()
 
     bool hasRawSql = (m_rawSqlEditorBuf[0] != '\0');
     bool hasVisualNodes = !m_visualQueryNodes.empty();
+#ifdef __APPLE__
+    constexpr const char *undoShortcut = "Cmd+Z";
+    constexpr const char *redoShortcut = "Cmd+Shift+Z";
+    constexpr const char *copySelectionShortcut = "Cmd+C";
+#else
+    constexpr const char *undoShortcut = "Ctrl+Z";
+    constexpr const char *redoShortcut = "Ctrl+Shift+Z";
+    constexpr const char *copySelectionShortcut = "Ctrl+C";
+#endif
+
+    if (dizui::icons::menuItem(ICON_LC_UNDO_2, tr("edit_menu.undo"), undoShortcut,
+                               false, m_projectHistoryCursor > 0))
+        undoProjectHistory();
+    if (dizui::icons::menuItem(ICON_LC_REDO_2, tr("edit_menu.redo"), redoShortcut,
+                               false, m_projectHistoryCursor < m_projectHistory.size()))
+        redoProjectHistory();
+
+    ImGui::Separator();
 
     if (dizui::icons::menuItem(ICON_LC_ALIGN_LEFT, tr("edit_menu.format_sql"), "Ctrl+Shift+F", false, hasRawSql))
         formatSqlEditorBuffer();
+
+    const bool hasSqlSelection = m_sqlEditorSelectionStart != m_sqlEditorSelectionEnd;
+    if (dizui::icons::menuItem(ICON_LC_COPY, tr("edit_menu.copy_selection"), copySelectionShortcut, false, hasSqlSelection))
+        copySqlEditorSelectionToClipboard();
 
     if (dizui::icons::menuItem(ICON_LC_COPY, tr("edit_menu.copy_compiled_sql"), "Ctrl+Shift+C", false, hasVisualNodes))
         copyCompiledSqlToClipboard();
@@ -573,16 +639,36 @@ void Application::renderToolbarConnectionSelectors()
     ImFont *boldFont = (io.Fonts->Fonts.Size > 2) ? io.Fonts->Fonts[2] : nullptr;
     ImFont *smallFont = (io.Fonts->Fonts.Size > 1) ? io.Fonts->Fonts[0] : nullptr;
 
-    ImGui::SameLine();
-    if (boldFont)
-        ImGui::PushFont(boldFont);
-    ImGui::TextDisabled("%s", tr("toolbar.connection"));
-    if (boldFont)
-        ImGui::PopFont();
-    ImGui::SameLine();
-    ImGui::Dummy(ImVec2(4.0f, 0.0f));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(250.0f);
+    auto renderCompactCombo = [&](const char *labelKey, const char *comboId, const char *preview,
+                                  float comboWidth, const auto &drawItems)
+    {
+        ImGui::SameLine();
+        if (boldFont)
+            ImGui::PushFont(boldFont);
+        ImGui::TextDisabled("%s", tr(labelKey));
+        if (boldFont)
+            ImGui::PopFont();
+        ImGui::SameLine();
+        ImGui::Dummy(ImVec2(4.0f, 0.0f));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(comboWidth);
+
+        if (smallFont)
+            ImGui::PushFont(smallFont);
+        const float rowHeight = ImGui::GetFrameHeight();
+        const float comboHeight = ImGui::GetFontSize() + 6.0f;
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::max(0.0f, (rowHeight - comboHeight) * 0.5f));
+        // Keep the selector shorter than the title/menu bar's generous text padding.
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 3.0f));
+        if (ImGui::BeginCombo(comboId, preview))
+        {
+            drawItems();
+            ImGui::EndCombo();
+        }
+        ImGui::PopStyleVar();
+        if (smallFont)
+            ImGui::PopFont();
+    };
 
     const auto &logConns = m_activeProject->logicalConnections();
     if (!logConns.empty() && (m_selectedGateway.empty() || !logConns.contains(m_selectedGateway)))
@@ -591,37 +677,22 @@ void Application::renderToolbarConnectionSelectors()
         m_selectedContext.clear();
     }
 
-    if (smallFont)
-        ImGui::PushFont(smallFont);
     const char *gatewayPreview = m_selectedGateway.empty() ? tr("toolbar.connection_placeholder") : m_selectedGateway.c_str();
-    if (ImGui::BeginCombo("##GatewayCombo", gatewayPreview))
-    {
-        for (const auto &[name, logConn] : logConns)
-        {
-            (void)logConn;
-            if (ImGui::Selectable(name.c_str(), m_selectedGateway == name))
-            {
-                m_selectedGateway = name;
-                m_selectedContext.clear();
-            }
-        }
-        ImGui::EndCombo();
-    }
-    if (smallFont)
-        ImGui::PopFont();
+    renderCompactCombo("toolbar.connection", "##GatewayCombo", gatewayPreview, 250.0f, [&]()
+                       {
+                           for (const auto &[name, logConn] : logConns)
+                           {
+                               (void)logConn;
+                               if (ImGui::Selectable(name.c_str(), m_selectedGateway == name))
+                               {
+                                   m_selectedGateway = name;
+                                   m_selectedContext.clear();
+                               }
+                           }
+                       });
 
     ImGui::SameLine();
     ImGui::Dummy(ImVec2(15.0f, 0.0f));
-    ImGui::SameLine();
-    if (boldFont)
-        ImGui::PushFont(boldFont);
-    ImGui::TextDisabled("%s", tr("toolbar.context"));
-    if (boldFont)
-        ImGui::PopFont();
-    ImGui::SameLine();
-    ImGui::Dummy(ImVec2(4.0f, 0.0f));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(120.0f);
 
     std::vector<std::string> availableContexts;
     if (logConns.contains(m_selectedGateway))
@@ -640,82 +711,80 @@ void Application::renderToolbarConnectionSelectors()
         }
     }
 
-    if (smallFont)
-        ImGui::PushFont(smallFont);
     const char *contextPreview = m_selectedContext.empty() ? tr("toolbar.context_placeholder") : m_selectedContext.c_str();
-    if (ImGui::BeginCombo("##ContextCombo", contextPreview))
+    renderCompactCombo("toolbar.context", "##ContextCombo", contextPreview, 120.0f, [&]()
+                       {
+                           for (const auto &envName : availableContexts)
+                           {
+                               if (ImGui::Selectable(envName.c_str(), m_selectedContext == envName))
+                                   m_selectedContext = envName;
+                           }
+                       });
+}
+
+void Application::renderCustomWindowControls()
+{
+    const float controlHeight = ImGui::GetFrameHeight();
+    auto windowControl = [controlHeight](const char *id, int glyph, const auto &action)
     {
-        for (const auto &envName : availableContexts)
+        ImGui::InvisibleButton(id, ImVec2(32.0f, controlHeight + 2.0f));
+        const bool hovered = ImGui::IsItemHovered();
+        const bool clicked = ImGui::IsItemClicked();
+        const ImVec2 min = ImGui::GetItemRectMin();
+        const ImVec2 max = ImGui::GetItemRectMax();
+        const ImVec2 center((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
+        ImDrawList *drawList = ImGui::GetWindowDrawList();
+
+        if (hovered)
         {
-            if (ImGui::Selectable(envName.c_str(), m_selectedContext == envName))
-                m_selectedContext = envName;
+            const ImVec4 hoverColor = glyph == 0 ? ImVec4(0.82f, 0.20f, 0.22f, 1.0f)
+                                                 : ImGui::GetStyle().Colors[ImGuiCol_ButtonHovered];
+            drawList->AddRectFilled(min, max, ImGui::GetColorU32(hoverColor), 5.0f);
         }
-        ImGui::EndCombo();
-    }
-    if (smallFont)
-        ImGui::PopFont();
+
+        const ImU32 iconColor = ImGui::GetColorU32(hovered && glyph == 0
+                                                       ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f)
+                                                       : ImVec4(0.78f, 0.80f, 0.84f, 1.0f));
+        if (glyph == 0) // Close
+        {
+            drawList->AddLine(ImVec2(center.x - 5.0f, center.y - 5.0f),
+                              ImVec2(center.x + 5.0f, center.y + 5.0f), iconColor, 1.8f);
+            drawList->AddLine(ImVec2(center.x + 5.0f, center.y - 5.0f),
+                              ImVec2(center.x - 5.0f, center.y + 5.0f), iconColor, 1.8f);
+        }
+        else if (glyph == 1) // Minimize
+        {
+            drawList->AddLine(ImVec2(center.x - 6.0f, center.y + 4.0f),
+                              ImVec2(center.x + 6.0f, center.y + 4.0f), iconColor, 1.8f);
+        }
+        else // Maximize
+        {
+            drawList->AddRect(ImVec2(center.x - 5.5f, center.y - 5.5f),
+                              ImVec2(center.x + 5.5f, center.y + 5.5f), iconColor, 0.0f, 0, 1.6f);
+        }
+        if (clicked)
+            action();
+    };
+
+    windowControl("##TitleBarClose", 0, [this]() { m_windowManager->closeWindow(); });
+    ImGui::SameLine(0.0f, 0.0f);
+    windowControl("##TitleBarMinimize", 1, [this]() { m_windowManager->minimizeWindow(); });
+    ImGui::SameLine(0.0f, 0.0f);
+    windowControl("##TitleBarMaximize", 2, [this]() { m_windowManager->toggleMaximizeWindow(); });
+    ImGui::SameLine(0.0f, 4.0f);
 }
 
 void Application::renderMainMenuBar()
 {
-    const float menuVerticalPadding = m_windowManager->usesCustomTitleBar() ? 10.0f : 4.0f;
+    const float menuVerticalPadding = m_windowManager->usesCustomTitleBar() ? 12.0f : 4.0f;
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, menuVerticalPadding));
     if (ImGui::BeginMainMenuBar())
     {
         if (m_windowManager->usesCustomTitleBar())
-        {
-            const float controlHeight = ImGui::GetFrameHeight();
-            auto windowControl = [controlHeight](const char *id, int glyph, const auto &action)
-            {
-                ImGui::InvisibleButton(id, ImVec2(32.0f, controlHeight + 2.0f));
-                const bool hovered = ImGui::IsItemHovered();
-                const bool clicked = ImGui::IsItemClicked();
-                const ImVec2 min = ImGui::GetItemRectMin();
-                const ImVec2 max = ImGui::GetItemRectMax();
-                const ImVec2 center((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
-                ImDrawList *drawList = ImGui::GetWindowDrawList();
-                if (hovered)
-                {
-                    const ImVec4 hoverColor = glyph == 0 ? ImVec4(0.82f, 0.20f, 0.22f, 1.0f)
-                                                        : ImGui::GetStyle().Colors[ImGuiCol_ButtonHovered];
-                    drawList->AddRectFilled(min, max, ImGui::GetColorU32(hoverColor), 5.0f);
-                }
-
-                const ImU32 iconColor = ImGui::GetColorU32(hovered && glyph == 0
-                                                               ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f)
-                                                               : ImGui::GetStyle().Colors[ImGuiCol_Text]);
-                if (glyph == 0) // Close
-                {
-                    drawList->AddLine(ImVec2(center.x - 5.0f, center.y - 5.0f),
-                                      ImVec2(center.x + 5.0f, center.y + 5.0f), iconColor, 1.8f);
-                    drawList->AddLine(ImVec2(center.x + 5.0f, center.y - 5.0f),
-                                      ImVec2(center.x - 5.0f, center.y + 5.0f), iconColor, 1.8f);
-                }
-                else if (glyph == 1) // Minimize
-                {
-                    drawList->AddLine(ImVec2(center.x - 6.0f, center.y + 4.0f),
-                                      ImVec2(center.x + 6.0f, center.y + 4.0f), iconColor, 1.8f);
-                }
-                else // Maximize
-                {
-                    drawList->AddRect(ImVec2(center.x - 5.5f, center.y - 5.5f),
-                                      ImVec2(center.x + 5.5f, center.y + 5.5f), iconColor, 0.0f, 0, 1.6f);
-                }
-                if (clicked)
-                    action();
-            };
-
-            windowControl("##TitleBarClose", 0, [this]() { m_windowManager->closeWindow(); });
-            ImGui::SameLine(0.0f, 0.0f);
-            windowControl("##TitleBarMinimize", 1, [this]() { m_windowManager->minimizeWindow(); });
-            ImGui::SameLine(0.0f, 0.0f);
-            windowControl("##TitleBarMaximize", 2, [this]() { m_windowManager->toggleMaximizeWindow(); });
-            ImGui::SameLine(0.0f, 4.0f);
-        }
+            renderCustomWindowControls();
         else
-        {
             ImGui::Spacing();
-        }
+
         ImGui::TextColored(dizui::icons::Niagara, "%s", ICON_LC_CPU);
         ImGui::Spacing();
 
@@ -747,6 +816,216 @@ void Application::renderMainMenuBar()
 
 void Application::applyTheme(AppTheme theme)
 {
+    struct ThemeColorEntry
+    {
+        ImGuiCol col;
+        ImVec4 value;
+    };
+
+    struct ThemeDefinition
+    {
+        AppTheme theme;
+        bool lightBase;
+        ImVec4 canvasBg;
+        ImVec4 canvasGrid;
+        std::span<const ThemeColorEntry> colors;
+    };
+
+    static constexpr ThemeColorEntry kLightColors[] = {
+        {ImGuiCol_WindowBg, {0.95f, 0.96f, 0.98f, 1.00f}},
+        {ImGuiCol_ChildBg, {0.98f, 0.98f, 0.99f, 1.00f}},
+        {ImGuiCol_PopupBg, {1.00f, 1.00f, 1.00f, 0.98f}},
+        {ImGuiCol_Border, {0.80f, 0.82f, 0.86f, 1.00f}},
+        {ImGuiCol_FrameBg, {0.90f, 0.91f, 0.94f, 1.00f}},
+        {ImGuiCol_Header, {0.22f, 0.52f, 0.88f, 0.25f}},
+        {ImGuiCol_HeaderHovered, {0.22f, 0.52f, 0.88f, 0.40f}},
+        {ImGuiCol_Button, {0.86f, 0.88f, 0.92f, 1.00f}},
+        {ImGuiCol_ButtonHovered, {0.22f, 0.52f, 0.88f, 0.35f}},
+    };
+
+    static constexpr ThemeColorEntry kNordColors[] = {
+        {ImGuiCol_Text, {0.93f, 0.94f, 0.96f, 1.00f}},
+        {ImGuiCol_WindowBg, {0.18f, 0.20f, 0.25f, 1.00f}},
+        {ImGuiCol_ChildBg, {0.21f, 0.24f, 0.29f, 1.00f}},
+        {ImGuiCol_PopupBg, {0.18f, 0.20f, 0.25f, 0.98f}},
+        {ImGuiCol_Border, {0.30f, 0.34f, 0.42f, 1.00f}},
+        {ImGuiCol_FrameBg, {0.26f, 0.30f, 0.37f, 1.00f}},
+        {ImGuiCol_TitleBgActive, {0.37f, 0.51f, 0.67f, 1.00f}},
+        {ImGuiCol_Header, {0.53f, 0.75f, 0.82f, 0.30f}},
+        {ImGuiCol_HeaderHovered, {0.53f, 0.75f, 0.82f, 0.45f}},
+        {ImGuiCol_Button, {0.26f, 0.30f, 0.37f, 1.00f}},
+        {ImGuiCol_ButtonHovered, {0.37f, 0.51f, 0.67f, 0.65f}},
+    };
+
+    static constexpr ThemeColorEntry kDraculaColors[] = {
+        {ImGuiCol_Text, {0.97f, 0.97f, 0.95f, 1.00f}},
+        {ImGuiCol_WindowBg, {0.16f, 0.16f, 0.21f, 1.00f}},
+        {ImGuiCol_ChildBg, {0.19f, 0.20f, 0.26f, 1.00f}},
+        {ImGuiCol_PopupBg, {0.16f, 0.16f, 0.21f, 0.98f}},
+        {ImGuiCol_Border, {0.38f, 0.45f, 0.64f, 0.70f}},
+        {ImGuiCol_FrameBg, {0.27f, 0.28f, 0.35f, 1.00f}},
+        {ImGuiCol_TitleBgActive, {0.74f, 0.58f, 0.98f, 0.85f}},
+        {ImGuiCol_Header, {0.74f, 0.58f, 0.98f, 0.30f}},
+        {ImGuiCol_HeaderHovered, {1.00f, 0.47f, 0.78f, 0.40f}},
+        {ImGuiCol_Button, {0.27f, 0.28f, 0.35f, 1.00f}},
+        {ImGuiCol_ButtonHovered, {0.74f, 0.58f, 0.98f, 0.50f}},
+    };
+
+    static constexpr ThemeColorEntry kGruvboxColors[] = {
+        {ImGuiCol_Text, {0.92f, 0.86f, 0.70f, 1.00f}},
+        {ImGuiCol_TextDisabled, {0.66f, 0.60f, 0.52f, 1.00f}},
+        {ImGuiCol_WindowBg, {0.16f, 0.15f, 0.13f, 1.00f}},
+        {ImGuiCol_ChildBg, {0.20f, 0.19f, 0.17f, 1.00f}},
+        {ImGuiCol_PopupBg, {0.16f, 0.15f, 0.13f, 0.98f}},
+        {ImGuiCol_Border, {0.36f, 0.33f, 0.29f, 1.00f}},
+        {ImGuiCol_FrameBg, {0.24f, 0.22f, 0.20f, 1.00f}},
+        {ImGuiCol_TitleBgActive, {0.31f, 0.29f, 0.25f, 1.00f}},
+        {ImGuiCol_Header, {0.56f, 0.45f, 0.26f, 0.45f}},
+        {ImGuiCol_HeaderHovered, {0.72f, 0.53f, 0.20f, 0.65f}},
+        {ImGuiCol_Button, {0.28f, 0.26f, 0.22f, 1.00f}},
+        {ImGuiCol_ButtonHovered, {0.72f, 0.45f, 0.15f, 0.75f}},
+        {ImGuiCol_ButtonActive, {0.80f, 0.36f, 0.12f, 0.90f}},
+        {ImGuiCol_CheckMark, {0.72f, 0.73f, 0.35f, 1.00f}},
+        {ImGuiCol_SliderGrab, {0.72f, 0.53f, 0.20f, 1.00f}},
+    };
+
+    static constexpr ThemeColorEntry kSolarizedLightColors[] = {
+        {ImGuiCol_Text, {0.40f, 0.48f, 0.51f, 1.00f}},
+        {ImGuiCol_TextDisabled, {0.55f, 0.62f, 0.63f, 1.00f}},
+        {ImGuiCol_WindowBg, {0.99f, 0.96f, 0.89f, 1.00f}},
+        {ImGuiCol_ChildBg, {0.93f, 0.91f, 0.82f, 1.00f}},
+        {ImGuiCol_PopupBg, {0.99f, 0.96f, 0.89f, 0.99f}},
+        {ImGuiCol_Border, {0.80f, 0.78f, 0.69f, 1.00f}},
+        {ImGuiCol_FrameBg, {0.92f, 0.89f, 0.80f, 1.00f}},
+        {ImGuiCol_TitleBgActive, {0.15f, 0.55f, 0.65f, 1.00f}},
+        {ImGuiCol_Header, {0.15f, 0.55f, 0.65f, 0.22f}},
+        {ImGuiCol_HeaderHovered, {0.15f, 0.55f, 0.65f, 0.38f}},
+        {ImGuiCol_Button, {0.87f, 0.84f, 0.75f, 1.00f}},
+        {ImGuiCol_ButtonHovered, {0.15f, 0.55f, 0.65f, 0.28f}},
+        {ImGuiCol_ButtonActive, {0.15f, 0.55f, 0.65f, 0.45f}},
+        {ImGuiCol_CheckMark, {0.16f, 0.55f, 0.62f, 1.00f}},
+    };
+
+    static constexpr ThemeColorEntry kHighContrastColors[] = {
+        {ImGuiCol_Text, {1.00f, 1.00f, 1.00f, 1.00f}},
+        {ImGuiCol_TextDisabled, {0.82f, 0.82f, 0.82f, 1.00f}},
+        {ImGuiCol_WindowBg, {0.00f, 0.00f, 0.00f, 1.00f}},
+        {ImGuiCol_ChildBg, {0.04f, 0.04f, 0.04f, 1.00f}},
+        {ImGuiCol_PopupBg, {0.00f, 0.00f, 0.00f, 1.00f}},
+        {ImGuiCol_Border, {0.85f, 0.85f, 0.85f, 1.00f}},
+        {ImGuiCol_FrameBg, {0.10f, 0.10f, 0.10f, 1.00f}},
+        {ImGuiCol_FrameBgHovered, {0.00f, 0.32f, 0.72f, 1.00f}},
+        {ImGuiCol_FrameBgActive, {0.00f, 0.42f, 0.90f, 1.00f}},
+        {ImGuiCol_TitleBg, {0.00f, 0.00f, 0.00f, 1.00f}},
+        {ImGuiCol_TitleBgActive, {0.00f, 0.24f, 0.55f, 1.00f}},
+        {ImGuiCol_MenuBarBg, {0.00f, 0.00f, 0.00f, 1.00f}},
+        {ImGuiCol_Header, {0.00f, 0.32f, 0.72f, 1.00f}},
+        {ImGuiCol_HeaderHovered, {0.00f, 0.42f, 0.90f, 1.00f}},
+        {ImGuiCol_HeaderActive, {1.00f, 0.75f, 0.00f, 1.00f}},
+        {ImGuiCol_Button, {0.10f, 0.10f, 0.10f, 1.00f}},
+        {ImGuiCol_ButtonHovered, {0.00f, 0.32f, 0.72f, 1.00f}},
+        {ImGuiCol_ButtonActive, {0.00f, 0.42f, 0.90f, 1.00f}},
+        {ImGuiCol_CheckMark, {1.00f, 0.85f, 0.00f, 1.00f}},
+        {ImGuiCol_SliderGrab, {1.00f, 0.85f, 0.00f, 1.00f}},
+        {ImGuiCol_SliderGrabActive, {1.00f, 0.65f, 0.00f, 1.00f}},
+        {ImGuiCol_Separator, {0.75f, 0.75f, 0.75f, 1.00f}},
+        {ImGuiCol_Tab, {0.10f, 0.10f, 0.10f, 1.00f}},
+        {ImGuiCol_TabHovered, {0.00f, 0.42f, 0.90f, 1.00f}},
+        {ImGuiCol_TabSelected, {0.00f, 0.28f, 0.64f, 1.00f}},
+        {ImGuiCol_TabDimmed, {0.05f, 0.05f, 0.05f, 1.00f}},
+        {ImGuiCol_TabDimmedSelected, {0.10f, 0.10f, 0.10f, 1.00f}},
+    };
+
+    static constexpr ThemeColorEntry kTokyoNightColors[] = {
+        {ImGuiCol_Text, {0.75f, 0.79f, 0.96f, 1.00f}},
+        {ImGuiCol_TextDisabled, {0.50f, 0.54f, 0.68f, 1.00f}},
+        {ImGuiCol_WindowBg, {0.10f, 0.11f, 0.15f, 1.00f}},
+        {ImGuiCol_ChildBg, {0.12f, 0.14f, 0.21f, 1.00f}},
+        {ImGuiCol_PopupBg, {0.09f, 0.09f, 0.12f, 0.98f}},
+        {ImGuiCol_Border, {0.24f, 0.27f, 0.39f, 1.00f}},
+        {ImGuiCol_FrameBg, {0.14f, 0.16f, 0.24f, 1.00f}},
+        {ImGuiCol_TitleBgActive, {0.20f, 0.24f, 0.37f, 1.00f}},
+        {ImGuiCol_Header, {0.28f, 0.37f, 0.60f, 0.48f}},
+        {ImGuiCol_HeaderHovered, {0.35f, 0.47f, 0.76f, 0.72f}},
+        {ImGuiCol_Button, {0.16f, 0.19f, 0.29f, 1.00f}},
+        {ImGuiCol_ButtonHovered, {0.30f, 0.42f, 0.68f, 0.78f}},
+        {ImGuiCol_ButtonActive, {0.25f, 0.55f, 0.72f, 0.90f}},
+        {ImGuiCol_CheckMark, {0.49f, 0.64f, 0.97f, 1.00f}},
+        {ImGuiCol_SliderGrab, {0.49f, 0.64f, 0.97f, 1.00f}},
+    };
+
+    static constexpr ThemeColorEntry kCatppuccinMochaColors[] = {
+        {ImGuiCol_Text, {0.80f, 0.84f, 0.96f, 1.00f}},
+        {ImGuiCol_TextDisabled, {0.57f, 0.60f, 0.72f, 1.00f}},
+        {ImGuiCol_WindowBg, {0.12f, 0.12f, 0.18f, 1.00f}},
+        {ImGuiCol_ChildBg, {0.15f, 0.15f, 0.22f, 1.00f}},
+        {ImGuiCol_PopupBg, {0.09f, 0.09f, 0.14f, 0.98f}},
+        {ImGuiCol_Border, {0.29f, 0.30f, 0.41f, 1.00f}},
+        {ImGuiCol_FrameBg, {0.19f, 0.20f, 0.29f, 1.00f}},
+        {ImGuiCol_TitleBgActive, {0.30f, 0.27f, 0.43f, 1.00f}},
+        {ImGuiCol_Header, {0.48f, 0.43f, 0.68f, 0.42f}},
+        {ImGuiCol_HeaderHovered, {0.58f, 0.51f, 0.80f, 0.65f}},
+        {ImGuiCol_Button, {0.22f, 0.22f, 0.33f, 1.00f}},
+        {ImGuiCol_ButtonHovered, {0.50f, 0.43f, 0.72f, 0.72f}},
+        {ImGuiCol_ButtonActive, {0.58f, 0.48f, 0.80f, 0.88f}},
+        {ImGuiCol_CheckMark, {0.71f, 0.71f, 0.96f, 1.00f}},
+        {ImGuiCol_SliderGrab, {0.58f, 0.67f, 0.92f, 1.00f}},
+    };
+
+    static constexpr ThemeColorEntry kMonokaiColors[] = {
+        {ImGuiCol_Text, {0.97f, 0.97f, 0.94f, 1.00f}},
+        {ImGuiCol_TextDisabled, {0.65f, 0.65f, 0.61f, 1.00f}},
+        {ImGuiCol_WindowBg, {0.15f, 0.15f, 0.13f, 1.00f}},
+        {ImGuiCol_ChildBg, {0.18f, 0.18f, 0.16f, 1.00f}},
+        {ImGuiCol_PopupBg, {0.12f, 0.12f, 0.11f, 0.98f}},
+        {ImGuiCol_Border, {0.32f, 0.32f, 0.29f, 1.00f}},
+        {ImGuiCol_FrameBg, {0.22f, 0.22f, 0.20f, 1.00f}},
+        {ImGuiCol_TitleBgActive, {0.30f, 0.30f, 0.25f, 1.00f}},
+        {ImGuiCol_Header, {0.48f, 0.46f, 0.25f, 0.42f}},
+        {ImGuiCol_HeaderHovered, {0.65f, 0.60f, 0.20f, 0.64f}},
+        {ImGuiCol_Button, {0.25f, 0.25f, 0.22f, 1.00f}},
+        {ImGuiCol_ButtonHovered, {0.72f, 0.42f, 0.16f, 0.75f}},
+        {ImGuiCol_ButtonActive, {0.82f, 0.25f, 0.36f, 0.90f}},
+        {ImGuiCol_CheckMark, {0.65f, 0.88f, 0.18f, 1.00f}},
+        {ImGuiCol_SliderGrab, {0.98f, 0.58f, 0.18f, 1.00f}},
+    };
+
+    static constexpr ThemeColorEntry kDarkModernColors[] = {
+        {ImGuiCol_Text, {0.92f, 0.93f, 0.95f, 1.00f}},
+        {ImGuiCol_WindowBg, {0.10f, 0.11f, 0.13f, 1.00f}},
+        {ImGuiCol_ChildBg, {0.12f, 0.13f, 0.16f, 1.00f}},
+        {ImGuiCol_PopupBg, {0.11f, 0.12f, 0.15f, 0.98f}},
+        {ImGuiCol_Border, {0.24f, 0.26f, 0.31f, 1.00f}},
+        {ImGuiCol_FrameBg, {0.17f, 0.19f, 0.23f, 1.00f}},
+        {ImGuiCol_Header, {0.20f, 0.45f, 0.75f, 0.35f}},
+        {ImGuiCol_HeaderHovered, {0.25f, 0.52f, 0.85f, 0.50f}},
+        {ImGuiCol_Button, {0.18f, 0.20f, 0.25f, 1.00f}},
+        {ImGuiCol_ButtonHovered, {0.25f, 0.52f, 0.85f, 0.45f}},
+    };
+
+    static constexpr ThemeDefinition kThemeDefinitions[] = {
+        {AppTheme::Light, true, {0.92f, 0.93f, 0.96f, 1.00f}, {0.82f, 0.84f, 0.88f, 0.60f}, kLightColors},
+        {AppTheme::Nord, false, {0.16f, 0.18f, 0.22f, 1.00f}, {0.26f, 0.30f, 0.37f, 0.50f}, kNordColors},
+        {AppTheme::Dracula, false, {0.13f, 0.14f, 0.18f, 1.00f}, {0.27f, 0.28f, 0.35f, 0.55f}, kDraculaColors},
+        {AppTheme::Gruvbox, false, {0.12f, 0.11f, 0.10f, 1.00f}, {0.29f, 0.27f, 0.23f, 0.60f}, kGruvboxColors},
+        {AppTheme::SolarizedLight, true, {0.96f, 0.93f, 0.85f, 1.00f}, {0.83f, 0.81f, 0.72f, 0.70f}, kSolarizedLightColors},
+        {AppTheme::HighContrast, false, {0.02f, 0.02f, 0.02f, 1.00f}, {0.28f, 0.28f, 0.28f, 1.00f}, kHighContrastColors},
+        {AppTheme::TokyoNight, false, {0.08f, 0.09f, 0.13f, 1.00f}, {0.19f, 0.22f, 0.32f, 0.72f}, kTokyoNightColors},
+        {AppTheme::CatppuccinMocha, false, {0.10f, 0.10f, 0.15f, 1.00f}, {0.25f, 0.25f, 0.36f, 0.68f}, kCatppuccinMochaColors},
+        {AppTheme::Monokai, false, {0.12f, 0.12f, 0.11f, 1.00f}, {0.29f, 0.29f, 0.25f, 0.70f}, kMonokaiColors},
+        {AppTheme::DarkModern, false, {0.09f, 0.10f, 0.12f, 1.00f}, {0.22f, 0.24f, 0.28f, 0.45f}, kDarkModernColors},
+    };
+
+    const ThemeDefinition *selectedDef = &kThemeDefinitions[std::size(kThemeDefinitions) - 1];
+    for (const auto &def : kThemeDefinitions)
+    {
+        if (def.theme == theme)
+        {
+            selectedDef = &def;
+            break;
+        }
+    }
+
     m_currentTheme = theme;
     ImGuiStyle &style = ImGui::GetStyle();
     ImVec4 *colors = style.Colors;
@@ -757,83 +1036,19 @@ void Application::applyTheme(AppTheme theme)
     style.ScrollbarRounding = 6.0f;
     style.GrabRounding = 4.0f;
 
-    ImVec4 canvasBg;
-    ImVec4 canvasGrid;
-
-    switch (theme)
-    {
-    case AppTheme::Light:
+    if (selectedDef->lightBase)
         ImGui::StyleColorsLight();
-        colors[ImGuiCol_WindowBg] = ImVec4(0.95f, 0.96f, 0.98f, 1.00f);
-        colors[ImGuiCol_ChildBg] = ImVec4(0.98f, 0.98f, 0.99f, 1.00f);
-        colors[ImGuiCol_PopupBg] = ImVec4(1.00f, 1.00f, 1.00f, 0.98f);
-        colors[ImGuiCol_Border] = ImVec4(0.80f, 0.82f, 0.86f, 1.00f);
-        colors[ImGuiCol_FrameBg] = ImVec4(0.90f, 0.91f, 0.94f, 1.00f);
-        colors[ImGuiCol_Header] = ImVec4(0.22f, 0.52f, 0.88f, 0.25f);
-        colors[ImGuiCol_HeaderHovered] = ImVec4(0.22f, 0.52f, 0.88f, 0.40f);
-        colors[ImGuiCol_Button] = ImVec4(0.86f, 0.88f, 0.92f, 1.00f);
-        colors[ImGuiCol_ButtonHovered] = ImVec4(0.22f, 0.52f, 0.88f, 0.35f);
-        canvasBg = ImVec4(0.92f, 0.93f, 0.96f, 1.00f);
-        canvasGrid = ImVec4(0.82f, 0.84f, 0.88f, 0.60f);
-        break;
-
-    case AppTheme::Nord:
+    else
         ImGui::StyleColorsDark();
-        colors[ImGuiCol_Text] = ImVec4(0.93f, 0.94f, 0.96f, 1.00f);
-        colors[ImGuiCol_WindowBg] = ImVec4(0.18f, 0.20f, 0.25f, 1.00f);
-        colors[ImGuiCol_ChildBg] = ImVec4(0.21f, 0.24f, 0.29f, 1.00f);
-        colors[ImGuiCol_PopupBg] = ImVec4(0.18f, 0.20f, 0.25f, 0.98f);
-        colors[ImGuiCol_Border] = ImVec4(0.30f, 0.34f, 0.42f, 1.00f);
-        colors[ImGuiCol_FrameBg] = ImVec4(0.26f, 0.30f, 0.37f, 1.00f);
-        colors[ImGuiCol_TitleBgActive] = ImVec4(0.37f, 0.51f, 0.67f, 1.00f);
-        colors[ImGuiCol_Header] = ImVec4(0.53f, 0.75f, 0.82f, 0.30f);
-        colors[ImGuiCol_HeaderHovered] = ImVec4(0.53f, 0.75f, 0.82f, 0.45f);
-        colors[ImGuiCol_Button] = ImVec4(0.26f, 0.30f, 0.37f, 1.00f);
-        colors[ImGuiCol_ButtonHovered] = ImVec4(0.37f, 0.51f, 0.67f, 0.65f);
-        canvasBg = ImVec4(0.16f, 0.18f, 0.22f, 1.00f);
-        canvasGrid = ImVec4(0.26f, 0.30f, 0.37f, 0.50f);
-        break;
 
-    case AppTheme::Dracula:
-        ImGui::StyleColorsDark();
-        colors[ImGuiCol_Text] = ImVec4(0.97f, 0.97f, 0.95f, 1.00f);
-        colors[ImGuiCol_WindowBg] = ImVec4(0.16f, 0.16f, 0.21f, 1.00f);
-        colors[ImGuiCol_ChildBg] = ImVec4(0.19f, 0.20f, 0.26f, 1.00f);
-        colors[ImGuiCol_PopupBg] = ImVec4(0.16f, 0.16f, 0.21f, 0.98f);
-        colors[ImGuiCol_Border] = ImVec4(0.38f, 0.45f, 0.64f, 0.70f);
-        colors[ImGuiCol_FrameBg] = ImVec4(0.27f, 0.28f, 0.35f, 1.00f);
-        colors[ImGuiCol_TitleBgActive] = ImVec4(0.74f, 0.58f, 0.98f, 0.85f);
-        colors[ImGuiCol_Header] = ImVec4(0.74f, 0.58f, 0.98f, 0.30f);
-        colors[ImGuiCol_HeaderHovered] = ImVec4(1.00f, 0.47f, 0.78f, 0.40f);
-        colors[ImGuiCol_Button] = ImVec4(0.27f, 0.28f, 0.35f, 1.00f);
-        colors[ImGuiCol_ButtonHovered] = ImVec4(0.74f, 0.58f, 0.98f, 0.50f);
-        canvasBg = ImVec4(0.13f, 0.14f, 0.18f, 1.00f);
-        canvasGrid = ImVec4(0.27f, 0.28f, 0.35f, 0.55f);
-        break;
+    for (const auto &entry : selectedDef->colors)
+        colors[entry.col] = entry.value;
 
-    case AppTheme::DarkModern:
-    default:
-        ImGui::StyleColorsDark();
-        colors[ImGuiCol_Text] = ImVec4(0.92f, 0.93f, 0.95f, 1.00f);
-        colors[ImGuiCol_WindowBg] = ImVec4(0.10f, 0.11f, 0.13f, 1.00f);
-        colors[ImGuiCol_ChildBg] = ImVec4(0.12f, 0.13f, 0.16f, 1.00f);
-        colors[ImGuiCol_PopupBg] = ImVec4(0.11f, 0.12f, 0.15f, 0.98f);
-        colors[ImGuiCol_Border] = ImVec4(0.24f, 0.26f, 0.31f, 1.00f);
-        colors[ImGuiCol_FrameBg] = ImVec4(0.17f, 0.19f, 0.23f, 1.00f);
-        colors[ImGuiCol_Header] = ImVec4(0.20f, 0.45f, 0.75f, 0.35f);
-        colors[ImGuiCol_HeaderHovered] = ImVec4(0.25f, 0.52f, 0.85f, 0.50f);
-        colors[ImGuiCol_Button] = ImVec4(0.18f, 0.20f, 0.25f, 1.00f);
-        colors[ImGuiCol_ButtonHovered] = ImVec4(0.25f, 0.52f, 0.85f, 0.45f);
-        canvasBg = ImVec4(0.09f, 0.10f, 0.12f, 1.00f);
-        canvasGrid = ImVec4(0.22f, 0.24f, 0.28f, 0.45f);
-        break;
-    }
+    ImVec4 canvasBg = selectedDef->canvasBg;
+    const ImVec4 canvasGrid = selectedDef->canvasGrid;
 
     // Keep foreground content crisp while letting the desktop show through UI surfaces.
-    auto reduceSurfaceOpacity = [&](ImGuiCol color, float opacity)
-    {
-        colors[color].w *= opacity;
-    };
+    const float surfaceOpacity = 1.0f - m_backgroundTransparency;
     for (ImGuiCol color : {ImGuiCol_WindowBg, ImGuiCol_ChildBg, ImGuiCol_PopupBg,
                            ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive,
                            ImGuiCol_TitleBg, ImGuiCol_TitleBgActive, ImGuiCol_TitleBgCollapsed,
@@ -845,9 +1060,9 @@ void Application::applyTheme(AppTheme theme)
                            ImGuiCol_TableHeaderBg,
                            ImGuiCol_TableRowBg, ImGuiCol_TableRowBgAlt,
                            ImGuiCol_ModalWindowDimBg})
-        reduceSurfaceOpacity(color, 1.0f - m_backgroundTransparency);
+        colors[color].w *= surfaceOpacity;
 
-    canvasBg.w *= 1.0f - m_backgroundTransparency;
+    canvasBg.w *= surfaceOpacity;
 
     auto applyNodeCanvasStyle = [&](ed::EditorContext *ctx)
     {
@@ -873,6 +1088,9 @@ void Application::renderLeftSidebar()
 void Application::renderActivityBar()
 {
     ImGuiWindowFlags toolbarFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove;
+    const float maxRailWidth = std::max(64.0f, ImGui::GetMainViewport()->Size.x * 0.024f);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(64.0f, 0.0f),
+                                        ImVec2(maxRailWidth, ImGui::GetMainViewport()->Size.y));
     ImGui::Begin("Outils", nullptr, toolbarFlags);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.25f, 0.25f, 0.40f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.35f, 0.35f, 0.35f, 0.60f));
@@ -885,7 +1103,10 @@ void Application::renderActivityBar()
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
 
         const std::string iconId = "##ActivityIcon" + std::to_string(static_cast<int>(tabTarget));
-        if (dizui::icons::button(icon, "", iconId.c_str(), ImVec2(48, 48)))
+        const float buttonWidth = 48.0f;
+        const float contentWidth = ImGui::GetContentRegionAvail().x;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (contentWidth - buttonWidth) * 0.5f));
+        if (dizui::icons::button(icon, "", iconId.c_str(), ImVec2(48, 48), 1.35f))
             m_currentTab = tabTarget;
         ImGui::SetItemTooltip("%s", tooltip);
         ImGui::PopStyleColor();
@@ -1206,6 +1427,7 @@ void Application::renderReverseEngineeringModal()
     {
         cppsqlx::DatasetFactory factory;
         int importedCount = 0;
+        auto historyBefore = captureProjectHistorySnapshot();
 
         for (const auto &tblName : targetsToImport)
         {
@@ -1215,6 +1437,9 @@ void Application::renderReverseEngineeringModal()
                 ++importedCount;
             }
         }
+
+        if (importedCount > 0)
+            recordProjectHistoryAction(tr("history.import_datasets"), std::move(historyBefore));
 
         addConsoleLog(std::to_string(importedCount) + " " + tr("reverse.log_imported_count"), LogLevel::Success);
         m_reverseCheckedObjects.clear();
@@ -1438,7 +1663,9 @@ void Application::renderCreateTaskModal()
 
     if (ImGui::Button(tr("task.btn_validate"), ImVec2(130.0f, 0.0f)))
     {
+        auto historyBefore = captureProjectHistorySnapshot();
         m_savedTasks.push_back(std::move(m_workingTaskContext));
+        recordProjectHistoryAction(tr("history.create_task"), std::move(historyBefore));
         m_workingTaskContext = cppsqlx::Task();
         std::memset(m_newTaskNameBuf, 0, sizeof(m_newTaskNameBuf));
         m_currentStepIndex = 1;
@@ -1698,12 +1925,14 @@ void Application::renderRenameModals()
                 std::string oldName = m_savedQueries[m_renamingQueryIndex].name;
                 if (!newName.empty() && oldName != newName)
                 {
+                    auto historyBefore = captureProjectHistorySnapshot();
                     m_savedQueries[m_renamingQueryIndex].name = newName;
                     for (auto &vNode : m_visualQueryNodes)
                     {
                         if (vNode.isCTE && vNode.datasetName == oldName)
                             vNode.datasetName = newName;
                     }
+                    recordProjectHistoryAction(tr("history.rename_query"), std::move(historyBefore));
                 }
             }
             m_renamingQueryIndex = -1;
@@ -1723,6 +1952,7 @@ void Application::renderRenameModals()
         {
             if (m_renamingWorkflowIndex >= 0 && m_renamingWorkflowIndex < static_cast<int>(m_savedWorkflows.size()))
             {
+                auto historyBefore = captureProjectHistorySnapshot();
                 auto &wf = m_savedWorkflows[m_renamingWorkflowIndex];
                 wf.name = newName;
                 try
@@ -1737,6 +1967,7 @@ void Application::renderRenameModals()
                 catch (...)
                 {
                 }
+                recordProjectHistoryAction(tr("history.rename_workflow"), std::move(historyBefore));
             }
             m_renamingWorkflowIndex = -1;
         },
@@ -1909,6 +2140,7 @@ void Application::renderPhysicalConnectionModal()
 
     if (ImGui::Button(tr("btn.save"), ImVec2(120.0f, 0.0f)))
     {
+        auto historyBefore = captureProjectHistorySnapshot();
         std::string newName(m_physConnNameBuf);
         cppsqlx::PhysicalConnection phys;
         phys.name_ = newName;
@@ -1924,6 +2156,7 @@ void Application::renderPhysicalConnectionModal()
 
         m_activeProject->physicalConnections()[newName] = phys;
         m_activeProject->resolveDependencies();
+        recordProjectHistoryAction(tr("history.save_connection"), std::move(historyBefore));
 
         m_showPhysConnModal = false;
         ImGui::CloseCurrentPopup();
@@ -2005,6 +2238,7 @@ void Application::renderLogicalConnectionModal()
 
     if (ImGui::Button((std::string(tr("btn.save")) + "##LogModalSave").c_str(), ImVec2(120.0f, 0.0f)))
     {
+        auto historyBefore = captureProjectHistorySnapshot();
         std::string newName(m_logConnNameBuf);
         auto &gateways = m_activeProject->logicalConnections();
         const auto &physMap = m_activeProject->physicalConnections();
@@ -2026,6 +2260,7 @@ void Application::renderLogicalConnectionModal()
 
         gateways[newName] = std::move(gw);
         m_activeProject->resolveDependencies();
+        recordProjectHistoryAction(tr("history.save_connection"), std::move(historyBefore));
 
         m_showLogConnModal = false;
         ImGui::CloseCurrentPopup();
@@ -2057,11 +2292,13 @@ void Application::renderConnectionModals()
             auto &physMap = m_activeProject->physicalConnections();
             if (!m_renamingPhysConnOldName.empty() && m_renamingPhysConnOldName != newName && physMap.contains(m_renamingPhysConnOldName))
             {
+                auto historyBefore = captureProjectHistorySnapshot();
                 cppsqlx::PhysicalConnection copy = physMap.at(m_renamingPhysConnOldName);
                 copy.name_ = newName;
                 physMap.erase(m_renamingPhysConnOldName);
                 physMap[newName] = std::move(copy);
                 m_activeProject->resolveDependencies();
+                recordProjectHistoryAction(tr("history.rename_connection"), std::move(historyBefore));
             }
         });
 
@@ -2080,11 +2317,13 @@ void Application::renderConnectionModals()
             auto &gateways = m_activeProject->logicalConnections();
             if (!m_renamingLogConnOldName.empty() && m_renamingLogConnOldName != newName && gateways.contains(m_renamingLogConnOldName))
             {
+                auto historyBefore = captureProjectHistorySnapshot();
                 cppsqlx::LogicalConnection copy = gateways.at(m_renamingLogConnOldName);
                 copy.setName(newName);
                 gateways.erase(m_renamingLogConnOldName);
                 gateways[newName] = std::move(copy);
                 m_activeProject->resolveDependencies();
+                recordProjectHistoryAction(tr("history.rename_connection"), std::move(historyBefore));
 
                 if (m_selectedGateway == m_renamingLogConnOldName)
                     m_selectedGateway = newName;

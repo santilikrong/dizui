@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 
 namespace
 {
@@ -297,7 +298,11 @@ void Application::renderExplorerPhysicalConnections()
         }
 
         if (!physToDelete.empty())
+        {
+            auto historyBefore = captureProjectHistorySnapshot();
             m_activeProject->physicalConnections().erase(physToDelete);
+            recordProjectHistoryAction(tr("history.delete_connection"), std::move(historyBefore));
+        }
 
         ImGui::TreePop();
     }
@@ -380,12 +385,14 @@ void Application::renderExplorerLogicalConnections()
 
         if (!logToDelete.empty())
         {
+            auto historyBefore = captureProjectHistorySnapshot();
             m_activeProject->logicalConnections().erase(logToDelete);
             if (m_selectedGateway == logToDelete)
             {
                 m_selectedGateway.clear();
                 m_selectedContext.clear();
             }
+            recordProjectHistoryAction(tr("history.delete_connection"), std::move(historyBefore));
         }
         ImGui::TreePop();
     }
@@ -651,12 +658,14 @@ void Application::renderExplorerSavedQueries()
 
             if (!folderToDelete.empty())
             {
+                auto historyBefore = captureProjectHistorySnapshot();
                 m_activeProject->removeFolder(folderToDelete, true);
                 for (auto &sq : m_savedQueries)
                 {
                     if (sq.folder == folderToDelete)
                         sq.folder.clear();
                 }
+                recordProjectHistoryAction(tr("history.delete_query_folder"), std::move(historyBefore));
             }
 
             // B. Affichage des requêtes sans dossier (à la racine)
@@ -669,6 +678,7 @@ void Application::renderExplorerSavedQueries()
             // Duplication différée hors de la boucle d'itération
             if (queryIndexToDuplicate >= 0 && queryIndexToDuplicate < static_cast<int>(m_savedQueries.size()))
             {
+                auto historyBefore = captureProjectHistorySnapshot();
                 SavedQuery copy = m_savedQueries[queryIndexToDuplicate];
                 std::string baseName = copy.name + tr("explorer.copy_suffix");
                 copy.name = makeUniqueCopyName(baseName, [this](const std::string &candidate)
@@ -678,6 +688,7 @@ void Application::renderExplorerSavedQueries()
                 if (!copy.folder.empty())
                     m_activeProject->setQueryFolder(copy.name, copy.folder);
                 m_savedQueries.push_back(std::move(copy));
+                recordProjectHistoryAction(tr("history.duplicate_query"), std::move(historyBefore));
             }
         }
         ImGui::TreePop();
@@ -806,6 +817,7 @@ void Application::renderExplorerTasks()
                                        { return t.name() == taskToDuplicate; });
                 if (it != m_savedTasks.end())
                 {
+                    auto historyBefore = captureProjectHistorySnapshot();
                     std::string baseCopyName = taskToDuplicate + tr("explorer.copy_suffix");
                     std::string copyName = makeUniqueCopyName(baseCopyName, [this](const std::string &candidate)
                                                               { return std::any_of(m_savedTasks.begin(), m_savedTasks.end(),
@@ -815,6 +827,7 @@ void Application::renderExplorerTasks()
                     for (const auto &[stepId, unit] : it->steps())
                         clonedTask.addStep(stepId, unit);
                     m_savedTasks.push_back(std::move(clonedTask));
+                    recordProjectHistoryAction(tr("history.duplicate_task"), std::move(historyBefore));
                 }
             }
         }
@@ -882,7 +895,11 @@ void Application::renderExplorerWorkflows()
         }
 
         if (workflowIndexToDelete >= 0)
+        {
+            auto historyBefore = captureProjectHistorySnapshot();
             m_savedWorkflows.erase(m_savedWorkflows.begin() + workflowIndexToDelete);
+            recordProjectHistoryAction(tr("history.delete_workflow"), std::move(historyBefore));
+        }
     }
     ImGui::TreePop();
 }
@@ -900,13 +917,49 @@ void Application::renderExplorerSettingsSection()
         tr("settings.theme_dark_full"),
         tr("settings.theme_light_full"),
         tr("settings.theme_nord_full"),
-        tr("settings.theme_dracula_full")};
+        tr("settings.theme_dracula_full"),
+        tr("settings.theme_gruvbox_full"),
+        tr("settings.theme_solarized_full"),
+        tr("settings.theme_high_contrast_full"),
+        tr("settings.theme_tokyo_night_full"),
+        tr("settings.theme_catppuccin_full"),
+        tr("settings.theme_monokai_full")};
 
     int currentThemeIdx = static_cast<int>(m_currentTheme);
     ImGui::Text("%s", tr("settings.palette_label"));
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::Combo("##AppThemeSelector", &currentThemeIdx, themeNames, IM_ARRAYSIZE(themeNames)))
         applyTheme(static_cast<AppTheme>(currentThemeIdx));
+
+    ImGui::Spacing();
+    ImGui::Text("%s", tr("settings.font_label"));
+    ImGui::SetNextItemWidth(-1.0f);
+    const auto &systemFonts = m_renderEngine->systemFonts();
+    const std::string &selectedFontPath = m_renderEngine->selectedFontPath();
+    std::string selectedFontName = tr("settings.font_default");
+    for (const auto &font : systemFonts)
+    {
+        if (font.path == selectedFontPath)
+        {
+            selectedFontName = font.name;
+            break;
+        }
+    }
+    if (ImGui::BeginCombo("##AppFontSelector", selectedFontName.c_str()))
+    {
+        if (ImGui::Selectable(tr("settings.font_default"), selectedFontPath.empty()))
+            m_renderEngine->requestFontChange("");
+        for (size_t i = 0; i < systemFonts.size(); ++i)
+        {
+            const auto &font = systemFonts[i];
+            const std::string displayName = font.name + " (" + std::filesystem::path(font.path).parent_path().filename().string() + ")";
+            const std::string itemId = displayName + "###SystemFont" + std::to_string(i);
+            if (ImGui::Selectable(itemId.c_str(), font.path == selectedFontPath))
+                m_renderEngine->requestFontChange(font.path);
+            ImGui::SetItemTooltip("%s", font.path.c_str());
+        }
+        ImGui::EndCombo();
+    }
 
     float transparencyPercent = m_backgroundTransparency * 100.0f;
     ImGui::Text("%s", tr("settings.background_transparency"));
@@ -928,11 +981,17 @@ void Application::renderExplorerSettingsSection()
         ImVec4 swatch;
     };
 
-    static constexpr std::array<ThemePreset, 4> presets = {{
+    static constexpr std::array<ThemePreset, 10> presets = {{
         {"settings.theme_dark_short", AppTheme::DarkModern, ImVec4(0.10f, 0.11f, 0.13f, 1.0f)},
         {"settings.theme_light_short", AppTheme::Light, ImVec4(0.95f, 0.96f, 0.98f, 1.0f)},
         {"settings.theme_nord_short", AppTheme::Nord, ImVec4(0.18f, 0.20f, 0.25f, 1.0f)},
         {"settings.theme_dracula_short", AppTheme::Dracula, ImVec4(0.16f, 0.16f, 0.21f, 1.0f)},
+        {"settings.theme_gruvbox_short", AppTheme::Gruvbox, ImVec4(0.24f, 0.22f, 0.20f, 1.0f)},
+        {"settings.theme_solarized_short", AppTheme::SolarizedLight, ImVec4(0.99f, 0.96f, 0.89f, 1.0f)},
+        {"settings.theme_high_contrast_short", AppTheme::HighContrast, ImVec4(0.0f, 0.0f, 0.0f, 1.0f)},
+        {"settings.theme_tokyo_night_short", AppTheme::TokyoNight, ImVec4(0.10f, 0.11f, 0.15f, 1.0f)},
+        {"settings.theme_catppuccin_short", AppTheme::CatppuccinMocha, ImVec4(0.12f, 0.12f, 0.18f, 1.0f)},
+        {"settings.theme_monokai_short", AppTheme::Monokai, ImVec4(0.15f, 0.15f, 0.13f, 1.0f)},
     }};
 
     for (const auto &preset : presets)
@@ -1067,10 +1126,12 @@ void Application::renderEditTaskStepsModal()
                                { return t.name() == m_targetTaskName; });
         if (it != m_savedTasks.end())
         {
+            auto historyBefore = captureProjectHistorySnapshot();
             cppsqlx::Task updatedTask(m_targetTaskName);
             for (size_t idx = 0; idx < m_editTaskUnits.size(); ++idx)
                 updatedTask.addStep(static_cast<int>(idx + 1), m_editTaskUnits[idx]);
             *it = std::move(updatedTask);
+            recordProjectHistoryAction(tr("history.edit_task"), std::move(historyBefore));
         }
         m_showEditTaskModal = false;
         ImGui::CloseCurrentPopup();
@@ -1113,6 +1174,7 @@ void Application::renderRenameTaskModal()
     {
         if (newName != m_targetTaskName)
         {
+            auto historyBefore = captureProjectHistorySnapshot();
             auto it = std::find_if(m_savedTasks.begin(), m_savedTasks.end(),
                                    [this](const cppsqlx::Task &t)
                                    { return t.name() == m_targetTaskName; });
@@ -1129,6 +1191,7 @@ void Application::renderRenameTaskModal()
                     if (wfNode.taskName == m_targetTaskName)
                         wfNode.taskName = newName;
                 }
+                recordProjectHistoryAction(tr("history.rename_task"), std::move(historyBefore));
             }
         }
         m_showRenameTaskModal = false;
@@ -1163,8 +1226,10 @@ void Application::renderDeleteTaskModal()
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.80f, 0.22f, 0.22f, 1.0f));
     if (ImGui::Button(tr("explorer.ctx_delete"), ImVec2(120.0f, 0.0f)))
     {
+        auto historyBefore = captureProjectHistorySnapshot();
         std::erase_if(m_savedTasks, [this](const cppsqlx::Task &t)
                       { return t.name() == m_targetTaskName; });
+        recordProjectHistoryAction(tr("history.delete_task"), std::move(historyBefore));
         m_targetTaskName.clear();
         m_showDeleteTaskModal = false;
         ImGui::CloseCurrentPopup();
@@ -1345,7 +1410,11 @@ void Application::renderDeleteQueryModal()
     if (ImGui::Button(tr("explorer.ctx_delete"), ImVec2(110.0f, 0.0f)))
     {
         if (m_deletingQueryIndex >= 0 && m_deletingQueryIndex < static_cast<int>(m_savedQueries.size()))
+        {
+            auto historyBefore = captureProjectHistorySnapshot();
             m_savedQueries.erase(m_savedQueries.begin() + m_deletingQueryIndex);
+            recordProjectHistoryAction(tr("history.delete_query"), std::move(historyBefore));
+        }
         m_showDeleteQueryModal = false;
         m_deletingQueryIndex = -1;
         ImGui::CloseCurrentPopup();
@@ -1367,7 +1436,9 @@ void Application::renderQueryFolderModals()
         m_newQueryFolderNameBuf,
         [this](const std::string &newName)
         {
+            auto historyBefore = captureProjectHistorySnapshot();
             m_activeProject->createFolder(newName);
+            recordProjectHistoryAction(tr("history.create_query_folder"), std::move(historyBefore));
         });
 
     renderFolderNameModal(
@@ -1378,11 +1449,13 @@ void Application::renderQueryFolderModals()
         m_renameQueryFolderBuf,
         [this](const std::string &newName)
         {
+            auto historyBefore = captureProjectHistorySnapshot();
             m_activeProject->renameFolder(m_renamingQueryFolderOldName, newName);
             for (auto &sq : m_savedQueries)
             {
                 if (sq.folder == m_renamingQueryFolderOldName)
                     sq.folder = newName;
             }
+            recordProjectHistoryAction(tr("history.rename_query_folder"), std::move(historyBefore));
         });
 }
