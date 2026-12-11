@@ -642,7 +642,10 @@ void Application::renderQueryResultTable(float bottom_zone_height)
     ImGuiTableFlags tableFlags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
 
                                  | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable;
-    ImGui::BeginChild("VisualResultTableZone", ImVec2(-1.0f, bottom_zone_height), false);
+
+    // Empêche le BeginChild parent d'intercepter le défilement à la place de la table
+    ImGui::BeginChild("VisualResultTableZone", ImVec2(-1.0f, bottom_zone_height), false,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
     if (!m_executionError.empty())
     {
@@ -652,7 +655,8 @@ void Application::renderQueryResultTable(float bottom_zone_height)
     {
         ImGui::TextDisabled("%s", tr("results.empty_hint"));
     }
-    else if (ImGui::BeginTable("VisualSQLResultTable", static_cast<int>(m_queryResultHeaders.size()), tableFlags))
+    else if (ImGui::BeginTable("VisualSQLResultTable", static_cast<int>(m_queryResultHeaders.size()),
+                               tableFlags, ImGui::GetContentRegionAvail()))
     {
         // Fige 0 colonne à gauche et 1 ligne en haut (les en-têtes)
         ImGui::TableSetupScrollFreeze(0, 1);
