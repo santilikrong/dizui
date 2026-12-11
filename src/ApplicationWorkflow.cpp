@@ -19,33 +19,33 @@ namespace ed = ax::NodeEditor;
 
 namespace
 {
-std::vector<std::string> workflowForEachValues(const char *text)
-{
-    std::vector<std::string> values;
-    std::string input(text);
-    size_t start = 0;
-    while (start < input.size())
+    std::vector<std::string> workflowForEachValues(const char *text)
     {
-        const size_t end = input.find('\n', start);
-        std::string value = input.substr(start, end == std::string::npos ? std::string::npos : end - start);
-        if (!value.empty() && value.back() == '\r')
-            value.pop_back();
-        if (!value.empty())
-            values.push_back(std::move(value));
-        if (end == std::string::npos)
-            break;
-        start = end + 1;
+        std::vector<std::string> values;
+        std::string input(text);
+        size_t start = 0;
+        while (start < input.size())
+        {
+            const size_t end = input.find('\n', start);
+            std::string value = input.substr(start, end == std::string::npos ? std::string::npos : end - start);
+            if (!value.empty() && value.back() == '\r')
+                value.pop_back();
+            if (!value.empty())
+                values.push_back(std::move(value));
+            if (end == std::string::npos)
+                break;
+            start = end + 1;
+        }
+        return values;
     }
-    return values;
-}
 
-bool workflowForEachInputIsValid(bool enabled, const char *variable, const char *valuesText)
-{
-    if (!enabled)
-        return true;
-    const auto values = workflowForEachValues(valuesText);
-    return variable[0] != '\0' && values.size() <= 1000;
-}
+    bool workflowForEachInputIsValid(bool enabled, const char *variable, const char *valuesText)
+    {
+        if (!enabled)
+            return true;
+        const auto values = workflowForEachValues(valuesText);
+        return variable[0] != '\0' && values.size() <= 1000;
+    }
 }
 
 void Application::renderWorkflowEditor()
@@ -962,7 +962,8 @@ void Application::loadWorkflowIntoVisualDesigner(const SavedWorkflow &savedWorkf
                 for (const auto &value : loop.at("values"))
                     if (value.is_string())
                     {
-                        if (!values.empty()) values.push_back('\n');
+                        if (!values.empty())
+                            values.push_back('\n');
                         values += value.get<std::string>();
                     }
             strncpy(m_workflowForEachValuesBuf, values.c_str(), sizeof(m_workflowForEachValuesBuf) - 1);
@@ -1039,6 +1040,13 @@ void Application::renderConsolePanel()
         ImGui::SetNextWindowDockID(m_consoleDockId, ImGuiCond_FirstUseEver);
     }
 
+    static int s_logSelStart = -1;
+    static int s_logSelEnd = -1;
+    static bool s_logDragging = false;
+
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+        s_logDragging = false;
+
     ImGui::SetNextWindowSize(ImVec2(800.0f, 180.0f), ImGuiCond_FirstUseEver);
     std::string consoleTitle = std::string(tr("panel.console")) + "###ConsoleBottomPanel";
     if (ImGui::Begin(consoleTitle.c_str(), &m_showConsolePanel))
@@ -1055,6 +1063,8 @@ void Application::renderConsolePanel()
         {
             std::lock_guard<std::mutex> lock(m_consoleMutex);
             m_consoleLogs.clear();
+            s_logSelStart = s_logSelEnd = -1;
+            s_logDragging = false;
         }
 
         ImGui::SameLine();
@@ -1073,10 +1083,60 @@ void Application::renderConsolePanel()
             std::lock_guard<std::mutex> lock(m_consoleMutex);
             std::string filterStr(m_consoleFilterBuf);
 
-            for (const auto &entry : m_consoleLogs)
+            // Construction de la liste des indices visibles selon le filtre actif
+            std::vector<int> visibleIndices;
+            visibleIndices.reserve(m_consoleLogs.size());
+            for (int i = 0; i < static_cast<int>(m_consoleLogs.size()); ++i)
             {
-                if (!filterStr.empty() && entry.message.find(filterStr) == std::string::npos)
+                if (!filterStr.empty() && m_consoleLogs[i].message.find(filterStr) == std::string::npos)
                     continue;
+                visibleIndices.push_back(i);
+            }
+
+            const int visibleCount = static_cast<int>(visibleIndices.size());
+            if (s_logSelStart >= visibleCount || s_logSelEnd >= visibleCount)
+            {
+                s_logSelStart = s_logSelEnd = -1;
+                s_logDragging = false;
+            }
+
+            auto formatFullLogLine = [](const auto &entry) -> std::string
+            {
+                return "[" + entry.timestamp + "] " + entry.message;
+            };
+
+            auto buildSelectedText = [&]() -> std::string
+            {
+                if (s_logSelStart < 0 || s_logSelEnd < 0)
+                    return "";
+                int rMin = std::min(s_logSelStart, s_logSelEnd);
+                int rMax = std::max(s_logSelStart, s_logSelEnd);
+                std::string result;
+                for (int vIdx = rMin; vIdx <= rMax && vIdx < visibleCount; ++vIdx)
+                {
+                    if (vIdx > rMin)
+                        result += '\n';
+                    result += formatFullLogLine(m_consoleLogs[visibleIndices[vIdx]]);
+                }
+                return result;
+            };
+
+            // Raccourci Ctrl+C / Cmd+C lorsque la console a le focus
+            if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+                ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C))
+            {
+                std::string selectedText = buildSelectedText();
+                if (!selectedText.empty())
+                    ImGui::SetClipboardText(selectedText.c_str());
+            }
+
+            int rMin = std::min(s_logSelStart, s_logSelEnd);
+            int rMax = std::max(s_logSelStart, s_logSelEnd);
+
+            for (int vIdx = 0; vIdx < visibleCount; ++vIdx)
+            {
+                const auto &entry = m_consoleLogs[visibleIndices[vIdx]];
+                bool isSelected = (s_logSelStart >= 0 && vIdx >= rMin && vIdx <= rMax);
 
                 ImVec4 textColor = ImVec4(0.88f, 0.90f, 0.94f, 1.0f); // Info (Blanc cassé)
                 if (entry.level == LogLevel::Success)
@@ -1086,11 +1146,72 @@ void Application::renderConsolePanel()
                 else if (entry.level == LogLevel::Error)
                     textColor = ImVec4(0.95f, 0.35f, 0.35f, 1.0f); // Erreur (Rouge)
 
+                ImGui::PushID(vIdx);
+
+                // Selectable pleine largeur sur la ligne pour gérer le surlignage et les clics
+                ImGui::Selectable("##LogRowSelectable", isSelected,
+                                  ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
+
+                // Sélection au clic gauche et glisser-déposer
+                if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                {
+                    s_logSelStart = s_logSelEnd = vIdx;
+                    s_logDragging = true;
+                }
+                else if (s_logDragging && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                         ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                {
+                    s_logSelEnd = vIdx;
+                }
+
+                // Clic droit : conserve la sélection si la ligne est incluse, sinon sélectionne la ligne
+                if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+                {
+                    if (!isSelected)
+                        s_logSelStart = s_logSelEnd = vIdx;
+                }
+
+                // Menu contextuel au clic droit
+                if (ImGui::BeginPopupContextItem("##ConsoleLogContextMenu"))
+                {
+                    if (ImGui::MenuItem("Copier la sélection", "Ctrl+C"))
+                    {
+                        std::string selectedText = buildSelectedText();
+                        if (!selectedText.empty())
+                            ImGui::SetClipboardText(selectedText.c_str());
+                    }
+                    if (ImGui::MenuItem("Copier la ligne"))
+                    {
+                        std::string lineStr = formatFullLogLine(entry);
+                        ImGui::SetClipboardText(lineStr.c_str());
+                    }
+                    if (ImGui::MenuItem("Copier uniquement le message"))
+                    {
+                        ImGui::SetClipboardText(entry.message.c_str());
+                    }
+                    if (ImGui::MenuItem("Tout copier"))
+                    {
+                        std::string allText;
+                        for (int k = 0; k < visibleCount; ++k)
+                        {
+                            if (k > 0)
+                                allText += '\n';
+                            allText += formatFullLogLine(m_consoleLogs[visibleIndices[k]]);
+                        }
+                        ImGui::SetClipboardText(allText.c_str());
+                    }
+                    ImGui::EndPopup();
+                }
+
+                // Superpose l'horodatage et le message coloré sur la ligne sélectionnable
+                ImGui::SameLine(0.0f, 0.0f);
                 ImGui::TextDisabled("[%s]", entry.timestamp.c_str());
                 ImGui::SameLine();
                 ImGui::PushStyleColor(ImGuiCol_Text, textColor);
                 ImGui::TextUnformatted(entry.message.c_str());
                 ImGui::PopStyleColor();
+
+                ImGui::PopID();
             }
 
             if (m_consoleAutoScroll && ImGui::GetScrollY() >= ImGui::GetScrollMaxY())
