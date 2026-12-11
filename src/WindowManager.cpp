@@ -6,6 +6,9 @@
 #include <GLFW/glfw3native.h>
 #endif
 #include <stdexcept>
+#ifdef __APPLE__
+#include "MacWindowUtils.hpp"
+#endif
 
 WindowManager::WindowManager(int width, int height, const std::string &title)
 {
@@ -46,6 +49,10 @@ WindowManager::WindowManager(int width, int height, const std::string &title)
         glfwTerminate();
         throw std::runtime_error("Échec de la création de la fenêtre GLFW");
     }
+
+#ifdef __APPLE__
+    dizui::platform::configureMacTransparentTitlebar(m_window);
+#endif
 
     glfwMakeContextCurrent(m_window);
     glfwSwapInterval(1);

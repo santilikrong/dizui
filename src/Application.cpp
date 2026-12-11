@@ -778,14 +778,25 @@ void Application::renderCustomWindowControls()
 
 void Application::renderMainMenuBar()
 {
-    const float menuVerticalPadding = m_windowManager->usesCustomTitleBar() ? 12.0f : 4.0f;
+    float menuVerticalPadding = m_windowManager->usesCustomTitleBar() ? 12.0f : 4.0f;
+#ifdef __APPLE__
+    menuVerticalPadding = 8.0f; // Centre la barre avec la hauteur des 3 boutons natifs macOS
+#endif
+
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, menuVerticalPadding));
     if (ImGui::BeginMainMenuBar())
     {
         if (m_windowManager->usesCustomTitleBar())
             renderCustomWindowControls();
         else
+        {
+#ifdef __APPLE__
+            // Espace réservé aux boutons natifs macOS (fermer, réduire, plein écran)
+            ImGui::Dummy(ImVec2(68.0f, 0.0f));
+#else
             ImGui::Spacing();
+#endif
+        }
 
         ImGui::TextColored(dizui::icons::Niagara, "%s", ICON_LC_CPU);
         ImGui::Spacing();

@@ -120,6 +120,7 @@ find_package(OpenGL REQUIRED)
 target_link_libraries(dizui PRIVATE imgui_node_editor_src OpenGL::GL)
 
 if(APPLE)
+    target_sources(dizui PRIVATE src/MacWindowUtils.mm)
     target_link_libraries(dizui PRIVATE "-framework Cocoa" "-framework IOKit" "-framework CoreVideo")
 endif()
 
