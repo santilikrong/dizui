@@ -817,11 +817,19 @@ void Application::renderMainMenuBar()
         float textWidth = ImGui::CalcTextSize("dizui v1.0").x;
         ImGui::SameLine(ImGui::GetWindowWidth() - textWidth - 20.0f);
         ImGui::TextDisabled("dizui v1.0");
+
+#ifdef __APPLE__
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
+        {
+            m_windowManager->requestWindowMove();
+        }
+#else
         if (m_windowManager->usesCustomTitleBar() && ImGui::IsWindowHovered() &&
             ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
         {
             m_windowManager->requestWindowMove();
         }
+#endif
         ImGui::EndMainMenuBar();
     }
     ImGui::PopStyleVar();

@@ -234,6 +234,10 @@ void WindowManager::requestWindowMove()
     if (m_usesCustomTitleBar)
         glfwRequestWindowMoveWayland(m_window);
 #endif
+#ifdef __APPLE__
+    dizui::platform::performMacWindowDrag(m_window);
+    return;
+#endif
 }
 
 void WindowManager::swapBuffers()
