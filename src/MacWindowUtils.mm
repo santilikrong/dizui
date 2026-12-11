@@ -18,6 +18,20 @@ namespace dizui::platform
 
         nsWindow.titlebarAppearsTransparent = YES;
         nsWindow.titleVisibility = NSWindowTitleHidden;
-        nsWindow.styleMask |= NSWindowStyleMaskFullSizeContentView;
+        nsWindow.styleMask |= (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskResizable);
+        nsWindow.movableByWindowBackground = YES;
+    }
+
+    void performMacWindowDrag(GLFWwindow *window)
+    {
+        if (!window)
+            return;
+
+        NSWindow *nsWindow = glfwGetCocoaWindow(window);
+        NSEvent *currentEvent = [NSApp currentEvent];
+        if (nsWindow && currentEvent)
+        {
+            [nsWindow performWindowDragWithEvent:currentEvent];
+        }
     }
 }
