@@ -1037,7 +1037,7 @@ void Application::renderEditTaskStepsModal()
     if (m_showEditTaskModal)
         ImGui::OpenPopup(editTaskTitle.c_str());
 
-    ImGui::SetNextWindowSize(ImVec2(560.0f, 470.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(620.0f, 470.0f), ImGuiCond_Appearing);
     if (!ImGui::BeginPopupModal(editTaskTitle.c_str(), &m_showEditTaskModal, ImGuiWindowFlags_NoResize))
         return;
 
@@ -1077,11 +1077,11 @@ void Application::renderEditTaskStepsModal()
         }
 
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(160.0f);
+        ImGui::SetNextItemWidth(190.0f);
         ImGui::InputTextWithHint("##EditTaskStepLabel", tr("edit_task.step_name_hint"), s_editTaskNewStepName.data(), s_editTaskNewStepName.size());
 
         ImGui::SameLine();
-        if (dizui::icons::button(ICON_LC_PLUS, tr("edit_task.btn_add_step"), "###EditTaskAddStepBtn", ImVec2(145.0f, 0.0f)))
+        if (dizui::icons::button(ICON_LC_PLUS, tr("edit_task.btn_add_step"), "###EditTaskAddStepBtn", ImVec2(165.0f, 0.0f)))
         {
             cppsqlx::UnitSelect newUnit{};
             newUnit.name = (std::strlen(s_editTaskNewStepName.data()) > 0)
@@ -1106,12 +1106,46 @@ void Application::renderEditTaskStepsModal()
     int moveUp = -1;
     int moveDown = -1;
     int removeIdx = -1;
+    int insertDropBeforeIdx = -1;
+
     for (int i = 0; i < static_cast<int>(m_editTaskUnits.size()); ++i)
     {
         ImGui::PushID(i);
-        ImGui::Text("[%s %d]  %s", tr("task.step_prefix"), i + 1, m_editTaskUnits[i].name.c_str());
+        const auto &unit = m_editTaskUnits[i];
+        bool isDropStep = (unit.query.index() == 5);
+        bool isTableTarget = (unit.targetType == cppsqlx::TargetType::Table && !isDropStep);
 
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 95.0f);
+        if (isDropStep)
+        {
+            ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.25f, 1.0f), "[%s %d]  DROP TABLE IF EXISTS %s",
+                               tr("task.step_prefix"), i + 1, unit.name.c_str());
+        }
+        else
+        {
+            ImGui::Text("[%s %d]  %s", tr("task.step_prefix"), i + 1, unit.name.c_str());
+        }
+
+        // Case à cocher "Drop avant" uniquement si la cible est une Table
+        if (isTableTarget)
+        {
+            bool hasDropBefore = (i > 0 &&
+                                  m_editTaskUnits[i - 1].query.index() == 5 &&
+                                  m_editTaskUnits[i - 1].name == unit.name);
+
+            ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 215.0f);
+            bool dropChecked = hasDropBefore;
+            if (ImGui::Checkbox("Drop avant##DropBeforeCheck", &dropChecked))
+            {
+                if (dropChecked && !hasDropBefore)
+                    insertDropBeforeIdx = i;
+                else if (!dropChecked && hasDropBefore)
+                    removeIdx = i - 1;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Insère un step DROP TABLE IF EXISTS %s juste avant cette étape.", unit.name.c_str());
+        }
+
+        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 95.0f);
         if (dizui::icons::smallButton(ICON_LC_ARROW_UP, "###MoveStepUp") && i > 0)
             moveUp = i;
         ImGui::SameLine();
@@ -1126,6 +1160,16 @@ void Application::renderEditTaskStepsModal()
         ImGui::PopID();
     }
 
+    if (insertDropBeforeIdx >= 0)
+    {
+        cppsqlx::UnitSelect dropUnit{};
+        dropUnit.name = m_editTaskUnits[insertDropBeforeIdx].name;
+        dropUnit.quoted = m_editTaskUnits[insertDropBeforeIdx].quoted;
+        dropUnit.parameterVariables = m_editTaskUnits[insertDropBeforeIdx].parameterVariables;
+        dropUnit.convertToDropTable(true);
+
+        m_editTaskUnits.insert(m_editTaskUnits.begin() + insertDropBeforeIdx, std::move(dropUnit));
+    }
     if (moveUp > 0)
         std::swap(m_editTaskUnits[moveUp], m_editTaskUnits[moveUp - 1]);
     if (moveDown >= 0 && moveDown + 1 < static_cast<int>(m_editTaskUnits.size()))
