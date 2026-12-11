@@ -639,7 +639,9 @@ void Application::renderQueryCanvas(float canvas_height)
 
 void Application::renderQueryResultTable(float bottom_zone_height)
 {
-    ImGuiTableFlags tableFlags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable;
+    ImGuiTableFlags tableFlags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
+
+                                 | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable;
     ImGui::BeginChild("VisualResultTableZone", ImVec2(-1.0f, bottom_zone_height), false);
 
     if (!m_executionError.empty())
@@ -652,19 +654,29 @@ void Application::renderQueryResultTable(float bottom_zone_height)
     }
     else if (ImGui::BeginTable("VisualSQLResultTable", static_cast<int>(m_queryResultHeaders.size()), tableFlags))
     {
+        // Fige 0 colonne à gauche et 1 ligne en haut (les en-têtes)
+        ImGui::TableSetupScrollFreeze(0, 1);
+
         for (const auto &header : m_queryResultHeaders)
             ImGui::TableSetupColumn(header.c_str());
         ImGui::TableHeadersRow();
 
-        for (const auto &rowData : m_queryResultRows)
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(m_queryResultRows.size()));
+        while (clipper.Step())
         {
-            ImGui::TableNextRow();
-            for (int col = 0; col < static_cast<int>(rowData.size()); ++col)
+            for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
             {
-                ImGui::TableSetColumnIndex(col);
-                ImGui::Text("%s", rowData[col].c_str());
+                const auto &rowData = m_queryResultRows[row];
+                ImGui::TableNextRow();
+                for (int col = 0; col < static_cast<int>(rowData.size()); ++col)
+                {
+                    ImGui::TableSetColumnIndex(col);
+                    ImGui::TextUnformatted(rowData[col].c_str());
+                }
             }
         }
+
         ImGui::EndTable();
     }
     ImGui::EndChild();
