@@ -700,6 +700,51 @@ void Application::renderQueryResultsPanel()
         m_focusQueryResultsTab = false;
     }
 
+    // État de sélection rectangulaire (ligne/colonne de départ et de fin)
+    static int s_selStartRow = -1, s_selStartCol = -1;
+    static int s_selEndRow = -1, s_selEndCol = -1;
+    static bool s_isDragging = false;
+    static int s_ctxRow = -1, s_ctxCol = -1;
+
+    // Réinitialise la sélection si elle dépasse la taille actuelle des résultats
+    if (s_selStartRow >= static_cast<int>(m_queryResultRows.size()) ||
+        s_selEndRow >= static_cast<int>(m_queryResultRows.size()) ||
+        s_selStartCol >= static_cast<int>(m_queryResultHeaders.size()) ||
+        s_selEndCol >= static_cast<int>(m_queryResultHeaders.size()))
+    {
+        s_selStartRow = s_selStartCol = s_selEndRow = s_selEndCol = -1;
+        s_isDragging = false;
+    }
+
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+        s_isDragging = false;
+
+    auto buildSelectionTSV = [&]() -> std::string
+    {
+        if (s_selStartRow < 0 || s_selStartCol < 0 || s_selEndRow < 0 || s_selEndCol < 0)
+            return "";
+
+        int rMin = std::min(s_selStartRow, s_selEndRow);
+        int rMax = std::max(s_selStartRow, s_selEndRow);
+        int cMin = std::min(s_selStartCol, s_selEndCol);
+        int cMax = std::max(s_selStartCol, s_selEndCol);
+
+        std::string out;
+        for (int r = rMin; r <= rMax && r < static_cast<int>(m_queryResultRows.size()); ++r)
+        {
+            if (r > rMin)
+                out += '\n';
+            const auto &row = m_queryResultRows[r];
+            for (int c = cMin; c <= cMax && c < static_cast<int>(m_queryResultHeaders.size()); ++c)
+            {
+                if (c > cMin)
+                    out += '\t';
+                out += (c < static_cast<int>(row.size())) ? row[c] : "NULL";
+            }
+        }
+        return out;
+    };
+
     ImGui::SetNextWindowSize(ImVec2(800.0f, 200.0f), ImGuiCond_FirstUseEver);
     std::string panelTitle = std::string(tr("panel.results")) + "###ResultsBottomPanel";
     if (ImGui::Begin(panelTitle.c_str(), nullptr))
@@ -719,15 +764,32 @@ void Application::renderQueryResultsPanel()
             ImGui::TextDisabled("%d %s", static_cast<int>(m_queryResultRows.size()), tr("results.rows_returned"));
             ImGui::Separator();
 
+            // Support du raccourci Ctrl+C / Cmd+C lorsque la fenêtre des résultats a le focus
+            if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+                ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C))
+            {
+                std::string tsv = buildSelectionTSV();
+                if (!tsv.empty())
+                    ImGui::SetClipboardText(tsv.c_str());
+            }
+
             ImGuiTableFlags tableFlags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                          ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX |
                                          ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
 
-            if (ImGui::BeginTable("VisualQueryResultsTable", static_cast<int>(m_queryResultHeaders.size()), tableFlags))
+            if (ImGui::BeginTable("VisualQueryResultsTable", static_cast<int>(m_queryResultHeaders.size()),
+                                  tableFlags, ImVec2(0.0f, 0.0f)))
             {
+                ImGui::TableSetupScrollFreeze(0, 1);
+
                 for (const auto &header : m_queryResultHeaders)
                     ImGui::TableSetupColumn(header.c_str());
                 ImGui::TableHeadersRow();
+
+                int rMin = std::min(s_selStartRow, s_selEndRow);
+                int rMax = std::max(s_selStartRow, s_selEndRow);
+                int cMin = std::min(s_selStartCol, s_selEndCol);
+                int cMax = std::max(s_selStartCol, s_selEndCol);
 
                 ImGuiListClipper clipper;
                 clipper.Begin(static_cast<int>(m_queryResultRows.size()));
@@ -737,13 +799,84 @@ void Application::renderQueryResultsPanel()
                     {
                         ImGui::TableNextRow();
                         const auto &row = m_queryResultRows[rowIdx];
+
                         for (size_t colIdx = 0; colIdx < m_queryResultHeaders.size(); ++colIdx)
                         {
-                            ImGui::TableSetColumnIndex(static_cast<int>(colIdx));
-                            if (colIdx < row.size())
-                                ImGui::TextUnformatted(row[colIdx].c_str());
-                            else
-                                ImGui::TextDisabled("NULL");
+                            int c = static_cast<int>(colIdx);
+                            ImGui::TableSetColumnIndex(c);
+
+                            bool isNull = (colIdx >= row.size());
+                            const char *cellText = isNull ? "NULL" : row[colIdx].c_str();
+
+                            bool isSelected = (s_selStartRow >= 0 &&
+                                               rowIdx >= rMin && rowIdx <= rMax &&
+                                               c >= cMin && c <= cMax);
+
+                            ImGui::PushID(rowIdx * 10000 + c);
+
+                            if (isNull)
+                                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+
+                            ImGui::Selectable(cellText, isSelected, ImGuiSelectableFlags_AllowOverlap);
+
+                            if (isNull)
+                                ImGui::PopStyleColor();
+
+                            // Début de sélection au clic gauche
+                            if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                            {
+                                s_selStartRow = s_selEndRow = rowIdx;
+                                s_selStartCol = s_selEndCol = c;
+                                s_isDragging = true;
+                            }
+                            // Extension de la sélection pendant le glisser-déposer
+                            else if (s_isDragging && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                                     ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                            {
+                                s_selEndRow = rowIdx;
+                                s_selEndCol = c;
+                            }
+
+                            // Clic droit sur la cellule : si hors sélection, sélectionne cette cellule
+                            if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+                            {
+                                s_ctxRow = rowIdx;
+                                s_ctxCol = c;
+                                if (!isSelected)
+                                {
+                                    s_selStartRow = s_selEndRow = rowIdx;
+                                    s_selStartCol = s_selEndCol = c;
+                                }
+                            }
+
+                            // Menu contextuel au clic droit
+                            if (ImGui::BeginPopupContextItem("##CellContextMenu"))
+                            {
+                                if (ImGui::MenuItem("Copier la sélection", "Ctrl+C"))
+                                {
+                                    std::string tsv = buildSelectionTSV();
+                                    if (!tsv.empty())
+                                        ImGui::SetClipboardText(tsv.c_str());
+                                }
+                                if (ImGui::MenuItem("Copier la cellule"))
+                                {
+                                    ImGui::SetClipboardText(cellText);
+                                }
+                                if (ImGui::MenuItem("Copier la ligne entière"))
+                                {
+                                    std::string rowStr;
+                                    for (size_t i = 0; i < m_queryResultHeaders.size(); ++i)
+                                    {
+                                        if (i > 0)
+                                            rowStr += '\t';
+                                        rowStr += (i < row.size()) ? row[i] : "NULL";
+                                    }
+                                    ImGui::SetClipboardText(rowStr.c_str());
+                                }
+                                ImGui::EndPopup();
+                            }
+
+                            ImGui::PopID();
                         }
                     }
                 }
