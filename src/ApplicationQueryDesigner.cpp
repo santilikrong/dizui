@@ -390,6 +390,17 @@ nlohmann::json Application::captureVisualQueryState() const
     for (const auto &l : m_visualQueryLinks)
     {
         ImVec2 joinPos = ed::GetNodePosition(l.centralNodeId);
+
+        nlohmann::json condsArray = nlohmann::json::array();
+        for (const auto &cond : l.conditions)
+        {
+            condsArray.push_back({{"startPinId", cond.startPinId},
+                                  {"endPinId", cond.endPinId},
+                                  {"leftFieldName", cond.leftFieldName},
+                                  {"rightFieldName", cond.rightFieldName},
+                                  {"op", static_cast<int>(cond.op)}});
+        }
+
         vState["links"].push_back({{"id", l.id},
                                    {"startPinId", l.startPinId},
                                    {"endPinId", l.endPinId},
@@ -403,7 +414,8 @@ nlohmann::json Application::captureVisualQueryState() const
                                    {"joinX", joinPos.x},
                                    {"joinY", joinPos.y},
                                    {"isSetOperation", l.isSetOperation},
-                                   {"setOp", static_cast<int>(l.setOp)}});
+                                   {"setOp", static_cast<int>(l.setOp)},
+                                   {"conditions", std::move(condsArray)}});
     }
 
     vState["predicates"] = nlohmann::json::array();
@@ -814,17 +826,74 @@ void Application::handleCanvasActions()
                 }
                 else
                 {
-                    uintptr_t newId = m_visualQueryLinks.size() + 1;
+                    uintptr_t srcNodeId = pinSrc / 1000;
+                    uintptr_t dstNodeId = pinDst / 1000;
                     std::string srcName = resolvePinQualifiedName(pinSrc, "col_A");
                     std::string dstName = resolvePinQualifiedName(pinDst, "col_B");
 
-                    VisualQueryLink newLink{
-                        newId, pinSrc, pinDst, newId + 5000, newId + 10000, newId + 15000,
-                        cppsqlx::JoinType::INNER, srcName, dstName, cppsqlx::SQLOperator::Equal};
+                    // Cherche si une jointure existe déjà entre ces deux mêmes tables
+                    auto existingIt = std::find_if(
+                        m_visualQueryLinks.begin(), m_visualQueryLinks.end(),
+                        [srcNodeId, dstNodeId](const VisualQueryLink &l)
+                        {
+                            if (l.isSetOperation)
+                                return false;
+                            uintptr_t lSrc = l.startPinId / 1000;
+                            uintptr_t lDst = l.endPinId / 1000;
+                            return (lSrc == srcNodeId && lDst == dstNodeId) ||
+                                   (lSrc == dstNodeId && lDst == srcNodeId);
+                        });
 
-                    ed::SetNodePosition(newLink.centralNodeId, ImVec2(0.0f, 0.0f));
-                    m_visualQueryLinks.push_back(std::move(newLink));
-                    recordProjectHistoryAction(tr("history.connect_query_nodes"), std::move(historyBefore));
+                    if (existingIt != m_visualQueryLinks.end())
+                    {
+                        // Si le lien provient d'un ancien état sans vecteur conditions rempli, on l'initialise
+                        if (existingIt->conditions.empty())
+                        {
+                            existingIt->conditions.push_back(JoinCondition{
+                                existingIt->startPinId, existingIt->endPinId,
+                                existingIt->leftFieldName, existingIt->rightFieldName,
+                                existingIt->op});
+                        }
+
+                        // Aligne le sens du nouveau critère sur la table gauche/droite du JOIN existant
+                        bool reversed = (existingIt->startPinId / 1000 != srcNodeId);
+                        JoinCondition newCond{
+                            reversed ? pinDst : pinSrc,
+                            reversed ? pinSrc : pinDst,
+                            reversed ? dstName : srcName,
+                            reversed ? srcName : dstName,
+                            cppsqlx::SQLOperator::Equal};
+
+                        // Évite d'ajouter deux fois exactement le même critère
+                        bool alreadyExists = std::any_of(
+                            existingIt->conditions.begin(), existingIt->conditions.end(),
+                            [&newCond](const JoinCondition &c)
+                            {
+                                return c.leftFieldName == newCond.leftFieldName &&
+                                       c.rightFieldName == newCond.rightFieldName &&
+                                       c.op == newCond.op;
+                            });
+
+                        if (!alreadyExists)
+                        {
+                            existingIt->conditions.push_back(std::move(newCond));
+                            recordProjectHistoryAction(tr("history.connect_query_nodes"), std::move(historyBefore));
+                        }
+                    }
+                    else
+                    {
+                        uintptr_t newId = m_visualQueryLinks.size() + 1;
+                        VisualQueryLink newLink{
+                            newId, pinSrc, pinDst, newId + 5000, newId + 10000, newId + 15000,
+                            cppsqlx::JoinType::INNER, srcName, dstName, cppsqlx::SQLOperator::Equal};
+
+                        newLink.conditions.push_back(JoinCondition{
+                            pinSrc, pinDst, srcName, dstName, cppsqlx::SQLOperator::Equal});
+
+                        ed::SetNodePosition(newLink.centralNodeId, ImVec2(0.0f, 0.0f));
+                        m_visualQueryLinks.push_back(std::move(newLink));
+                        recordProjectHistoryAction(tr("history.connect_query_nodes"), std::move(historyBefore));
+                    }
                 }
             }
         }
@@ -1223,12 +1292,26 @@ void Application::renderCanvasJoinNodes()
         {
             displayExpr = srcAlias + " " + joinLabel + " " + dstAlias;
         }
-        else
+        else if (link.conditions.empty())
         {
             std::string leftPure = stripColumnQualifier(link.leftFieldName);
             std::string rightPure = stripColumnQualifier(link.rightFieldName);
             std::string opSymbol = std::string(cppsqlx::toSQL(link.op));
             displayExpr = srcAlias + "." + leftPure + " " + opSymbol + " " + dstAlias + "." + rightPure;
+        }
+        else
+        {
+            for (size_t i = 0; i < link.conditions.size(); ++i)
+            {
+                if (i > 0)
+                    displayExpr += "\nAND ";
+
+                const auto &cond = link.conditions[i];
+                std::string leftPure = stripColumnQualifier(cond.leftFieldName);
+                std::string rightPure = stripColumnQualifier(cond.rightFieldName);
+                std::string opSymbol = std::string(cppsqlx::toSQL(cond.op));
+                displayExpr += srcAlias + "." + leftPure + " " + opSymbol + " " + dstAlias + "." + rightPure;
+            }
         }
 
         if (displayExpr.length() > 24)
@@ -1497,6 +1580,17 @@ void Application::renderJoinModal()
     }
     else
     {
+        // Garantit qu'il y a toujours au moins 1 condition dans le vecteur
+        if (m_editingJoinLink->conditions.empty())
+        {
+            m_editingJoinLink->conditions.push_back(JoinCondition{
+                m_editingJoinLink->startPinId,
+                m_editingJoinLink->endPinId,
+                m_editingJoinLink->leftFieldName,
+                m_editingJoinLink->rightFieldName,
+                m_editingJoinLink->op});
+        }
+
         ImGui::TextDisabled("%s", tr("join_modal.join_type_section"));
         int currentType = static_cast<int>(m_editingJoinLink->type);
         ImGui::RadioButton(tr("join_modal.inner_desc"), &currentType, static_cast<int>(cppsqlx::JoinType::INNER));
@@ -1511,49 +1605,81 @@ void Application::renderJoinModal()
         ImGui::TextDisabled("%s", tr("join_modal.condition_section"));
         ImGui::Spacing();
 
-        std::string liveLeftDisplay = currentSrcAlias + "." + stripColumnQualifier(m_editingJoinLink->leftFieldName);
-        std::string liveRightDisplay = currentDstAlias + "." + stripColumnQualifier(m_editingJoinLink->rightFieldName);
+        int conditionToRemove = -1;
+        bool hasMultipleConditions = (m_editingJoinLink->conditions.size() > 1);
+        int colCount = hasMultipleConditions ? 4 : 3;
 
-        if (ImGui::BeginTable("##join_expr_table", 3, ImGuiTableFlags_Resizable))
+        if (ImGui::BeginTable("##join_expr_table", colCount, ImGuiTableFlags_Resizable))
         {
-            ImGui::TableSetupColumn(tr("join_modal.col_left"), ImGuiTableColumnFlags_WidthStretch, 0.43f);
+            ImGui::TableSetupColumn(tr("join_modal.col_left"), ImGuiTableColumnFlags_WidthStretch, 0.41f);
             ImGui::TableSetupColumn(tr("join_modal.col_op"), ImGuiTableColumnFlags_WidthStretch, 0.14f);
-            ImGui::TableSetupColumn(tr("join_modal.col_right"), ImGuiTableColumnFlags_WidthStretch, 0.43f);
+            ImGui::TableSetupColumn(tr("join_modal.col_right"), ImGuiTableColumnFlags_WidthStretch, 0.41f);
+            if (hasMultipleConditions)
+                ImGui::TableSetupColumn("##col_del", ImGuiTableColumnFlags_WidthFixed, 28.0f);
+
             ImGui::TableHeadersRow();
-            ImGui::TableNextRow();
 
-            ImGui::TableSetColumnIndex(0);
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::BeginCombo("##left_field_combo", liveLeftDisplay.c_str()))
+            for (size_t i = 0; i < m_editingJoinLink->conditions.size(); ++i)
             {
-                ImGui::Selectable(liveLeftDisplay.c_str(), true);
-                ImGui::EndCombo();
-            }
+                auto &cond = m_editingJoinLink->conditions[i];
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::TableNextRow();
 
-            ImGui::TableSetColumnIndex(1);
-            ImGui::SetNextItemWidth(-1.0f);
-            std::string_view currentOpSymbol = cppsqlx::toSQL(m_editingJoinLink->op);
-            if (ImGui::BeginCombo("##op_combo", currentOpSymbol.data()))
-            {
-                for (const auto &item : cppsqlx::operatorMap)
+                std::string liveLeftDisplay = currentSrcAlias + "." + stripColumnQualifier(cond.leftFieldName);
+                std::string liveRightDisplay = currentDstAlias + "." + stripColumnQualifier(cond.rightFieldName);
+
+                ImGui::TableSetColumnIndex(0);
+                if (i > 0)
                 {
-                    if (cppsqlx::isLogical(item.op))
-                        continue;
-                    if (ImGui::Selectable(item.symbol.data(), m_editingJoinLink->op == item.op))
-                        m_editingJoinLink->op = item.op;
+                    ImGui::TextDisabled("AND");
+                    ImGui::SameLine();
                 }
-                ImGui::EndCombo();
-            }
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::BeginCombo("##left_field_combo", liveLeftDisplay.c_str()))
+                {
+                    ImGui::Selectable(liveLeftDisplay.c_str(), true);
+                    ImGui::EndCombo();
+                }
 
-            ImGui::TableSetColumnIndex(2);
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::BeginCombo("##right_field_combo", liveRightDisplay.c_str()))
-            {
-                ImGui::Selectable(liveRightDisplay.c_str(), true);
-                ImGui::EndCombo();
+                ImGui::TableSetColumnIndex(1);
+                ImGui::SetNextItemWidth(-1.0f);
+                std::string_view currentOpSymbol = cppsqlx::toSQL(cond.op);
+                if (ImGui::BeginCombo("##op_combo", currentOpSymbol.data()))
+                {
+                    for (const auto &item : cppsqlx::operatorMap)
+                    {
+                        if (cppsqlx::isLogical(item.op))
+                            continue;
+                        if (ImGui::Selectable(item.symbol.data(), cond.op == item.op))
+                            cond.op = item.op;
+                    }
+                    ImGui::EndCombo();
+                }
+
+                ImGui::TableSetColumnIndex(2);
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::BeginCombo("##right_field_combo", liveRightDisplay.c_str()))
+                {
+                    ImGui::Selectable(liveRightDisplay.c_str(), true);
+                    ImGui::EndCombo();
+                }
+
+                if (hasMultipleConditions)
+                {
+                    ImGui::TableSetColumnIndex(3);
+                    if (ImGui::SmallButton("X"))
+                        conditionToRemove = static_cast<int>(i);
+                }
+
+                ImGui::PopID();
             }
 
             ImGui::EndTable();
+        }
+
+        if (conditionToRemove >= 0)
+        {
+            m_editingJoinLink->conditions.erase(m_editingJoinLink->conditions.begin() + conditionToRemove);
         }
 
         ImGui::Spacing();
@@ -1564,8 +1690,23 @@ void Application::renderJoinModal()
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + availX - 120.0f);
         if (ImGui::Button(tr("btn.save"), ImVec2(120, 0)))
         {
-            m_editingJoinLink->leftFieldName = liveLeftDisplay;
-            m_editingJoinLink->rightFieldName = liveRightDisplay;
+            for (auto &cond : m_editingJoinLink->conditions)
+            {
+                cond.leftFieldName = currentSrcAlias + "." + stripColumnQualifier(cond.leftFieldName);
+                cond.rightFieldName = currentDstAlias + "." + stripColumnQualifier(cond.rightFieldName);
+            }
+
+            // Synchronise les champs principaux avec le premier critère pour la rétrocompatibilité
+            if (!m_editingJoinLink->conditions.empty())
+            {
+                const auto &first = m_editingJoinLink->conditions.front();
+                m_editingJoinLink->startPinId = first.startPinId;
+                m_editingJoinLink->endPinId = first.endPinId;
+                m_editingJoinLink->leftFieldName = first.leftFieldName;
+                m_editingJoinLink->rightFieldName = first.rightFieldName;
+                m_editingJoinLink->op = first.op;
+            }
+
             m_showJoinModal = false;
             ImGui::CloseCurrentPopup();
         }
@@ -1966,8 +2107,7 @@ void Application::renderExpressionEditorModal()
                                       {
                                           m_exprIsWindow = true;
                                           m_exprIsAggregate = false;
-                                      }
-                                  });
+                                      } });
     ImGui::EndChild();
 
     // Pied de page : Annuler / Valider

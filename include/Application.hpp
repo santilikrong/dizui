@@ -82,6 +82,20 @@ private:
         bool isCTE = false; // Vrai si ce nœud provient d'une SavedQuery utilisée en CTE
     };
 
+    struct JoinCondition
+    {
+        uintptr_t startPinId = 0;
+        uintptr_t endPinId = 0;
+        std::string leftFieldName;
+        std::string rightFieldName;
+        cppsqlx::SQLOperator op = cppsqlx::SQLOperator::Equal;
+
+        std::string toString() const
+        {
+            return leftFieldName + " " + std::string(cppsqlx::toSQL(op)) + " " + rightFieldName;
+        }
+    };
+
     struct VisualQueryLink
     {
         uintptr_t id;
@@ -100,9 +114,23 @@ private:
         ImVec2 joinPosition = ImVec2(0.0f, 0.0f);
         bool needsJoinPosInit = false;
 
+        std::vector<JoinCondition> conditions;
+
         std::string getExpressionString() const
         {
-            return leftFieldName + " " + std::string(cppsqlx::toSQL(op)) + " " + rightFieldName;
+            if (conditions.empty())
+            {
+                return leftFieldName + " " + std::string(cppsqlx::toSQL(op)) + " " + rightFieldName;
+            }
+
+            std::string expr;
+            for (size_t i = 0; i < conditions.size(); ++i)
+            {
+                if (i > 0)
+                    expr += " AND ";
+                expr += conditions[i].toString();
+            }
+            return expr;
         }
 
         bool isSetOperation = false;
@@ -717,4 +745,5 @@ private:
     bool m_showRenameQueryFolderModal = false;
     std::string m_renamingQueryFolderOldName;
     char m_renameQueryFolderBuf[128] = "";
+    int m_designerResultLimit = 100;
 };

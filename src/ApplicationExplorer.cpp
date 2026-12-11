@@ -490,7 +490,7 @@ void Application::renderExplorerQueryRow(int index, int &outDuplicateIdx)
     if (ImGui::BeginPopupContextItem("QueryContextMenu"))
     {
         dizui::icons::drawDisabledIconLabel(ICON_LC_FILE_TEXT,
-                                             (std::string(tr("explorer.query_prefix")) + " : " + saved.name).c_str());
+                                            (std::string(tr("explorer.query_prefix")) + " : " + saved.name).c_str());
         ImGui::Separator();
 
         if (dizui::icons::menuItem(ICON_LC_FOLDER_OPEN, tr("explorer.ctx_edit_designer")))
@@ -752,7 +752,7 @@ void Application::renderExplorerTasks()
                 if (ImGui::BeginPopupContextItem(("TaskItemCtx_" + task.name()).c_str(), ImGuiPopupFlags_MouseButtonRight))
                 {
                     dizui::icons::drawDisabledIconLabel(ICON_LC_ACTIVITY,
-                                                         (std::string(tr("explorer.pipeline_prefix")) + " : " + task.name()).c_str());
+                                                        (std::string(tr("explorer.pipeline_prefix")) + " : " + task.name()).c_str());
                     ImGui::Separator();
 
                     if (dizui::icons::menuItem(ICON_LC_EDIT, tr("explorer.ctx_edit_steps")))
@@ -1005,6 +1005,23 @@ void Application::renderExplorerSettingsSection()
         if (ImGui::Selectable(itemLabel.c_str(), isSelected))
             applyTheme(preset.theme);
     }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    ImGui::TextColored(ImVec4(0.35f, 0.75f, 1.0f, 1.0f), "%s", tr("settings.query_designer_header"));
+    ImGui::Spacing();
+
+    ImGui::Text("%s", tr("settings.designer_result_limit"));
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::InputInt("##DesignerResultLimit", &m_designerResultLimit, 50, 500))
+    {
+        if (m_designerResultLimit < 0)
+            m_designerResultLimit = 0;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetItemTooltip("%s", tr("settings.designer_result_limit_tooltip"));
 }
 
 void Application::renderTaskManagementModals()

@@ -205,17 +205,40 @@ void Application::compileGraphJoins(cppsqlx::SelectQuery &query) const
         if (!targetDsPtr)
             continue;
 
-        std::string liveLeftField = link.leftFieldName;
-        if (auto dot = liveLeftField.find('.'); dot != std::string::npos)
-            liveLeftField = srcNode->alias + "." + liveLeftField.substr(dot + 1);
+        auto buildSingleJoinCondition = [&](const std::string &rawLeft,
+                                            const std::string &rawRight,
+                                            cppsqlx::SQLOperator op) -> cppsqlx::SQLExpression
+        {
+            std::string liveLeftField = rawLeft;
+            if (auto dot = liveLeftField.find('.'); dot != std::string::npos)
+                liveLeftField = srcNode->alias + "." + liveLeftField.substr(dot + 1);
 
-        std::string liveRightField = link.rightFieldName;
-        if (auto dot = liveRightField.find('.'); dot != std::string::npos)
-            liveRightField = dstNode->alias + "." + liveRightField.substr(dot + 1);
+            std::string liveRightField = rawRight;
+            if (auto dot = liveRightField.find('.'); dot != std::string::npos)
+                liveRightField = dstNode->alias + "." + liveRightField.substr(dot + 1);
 
-        cppsqlx::SQLExpression leftExpr = operator""_col(liveLeftField.c_str(), liveLeftField.length());
-        cppsqlx::SQLExpression rightExpr = operator""_col(liveRightField.c_str(), liveRightField.length());
-        cppsqlx::SQLExpression onExpr = buildPredicateComparisonExpr(leftExpr, link.op, rightExpr);
+            cppsqlx::SQLExpression leftExpr = operator""_col(liveLeftField.c_str(), liveLeftField.length());
+            cppsqlx::SQLExpression rightExpr = operator""_col(liveRightField.c_str(), liveRightField.length());
+            return buildPredicateComparisonExpr(leftExpr, op, rightExpr);
+        };
+
+        std::string combinedOnSql;
+        if (link.conditions.empty())
+        {
+            combinedOnSql = buildSingleJoinCondition(link.leftFieldName, link.rightFieldName, link.op).toSQL();
+        }
+        else
+        {
+            for (const auto &cond : link.conditions)
+            {
+                std::string condSql = buildSingleJoinCondition(cond.leftFieldName, cond.rightFieldName, cond.op).toSQL();
+                combinedOnSql = combinedOnSql.empty()
+                                    ? condSql
+                                    : (combinedOnSql + " AND " + condSql);
+            }
+        }
+
+        cppsqlx::SQLExpression onExpr(combinedOnSql);
 
         std::string joinTypeStr = "INNER JOIN";
         if (link.type == cppsqlx::JoinType::LEFT)
@@ -259,7 +282,8 @@ std::string Application::compileNamedParametersInExpression(const std::string &e
         if (inLineComment)
         {
             compiled.push_back(ch);
-            if (ch == '\n') inLineComment = false;
+            if (ch == '\n')
+                inLineComment = false;
             continue;
         }
         if (inBlockComment)
@@ -381,8 +405,8 @@ void Application::compileGraphWhereAndGroupBy(
             std::string livePredColumn = prefix.empty() ? rawCol : (prefix + "." + rawCol);
             cppsqlx::SQLExpression colExpr = operator""_col(livePredColumn.c_str(), livePredColumn.length());
             cppsqlx::SQLExpression valExpr = pred.useParameter
-                                                  ? cppsqlx::SQLExpression(queryParameterPlaceholder(pred.parameterName))
-                                                  : parseLiteralOrStringExpr(pred.value);
+                                                 ? cppsqlx::SQLExpression(queryParameterPlaceholder(pred.parameterName))
+                                                 : parseLiteralOrStringExpr(pred.value);
             singlePredSql = buildPredicateComparisonExpr(colExpr, pred.op, valExpr).toSQL();
         }
 
@@ -671,21 +695,49 @@ cppsqlx::SelectQuery Application::compileUnionGraphToSelectQuery()
         if (!extDs)
             continue;
 
-        std::string lCol = link.leftFieldName;
-        if (auto dot = lCol.find('.'); dot != std::string::npos)
-            lCol = (unionedNodeIds.contains(sNode->id) ? unionCteName : sNode->alias) + "." + lCol.substr(dot + 1);
+        std::string leftPrefix = unionedNodeIds.contains(sNode->id) ? unionCteName : sNode->alias;
+        std::string rightPrefix = unionedNodeIds.contains(dNode->id) ? unionCteName : dNode->alias;
 
-        std::string rCol = link.rightFieldName;
-        if (auto dot = rCol.find('.'); dot != std::string::npos)
-            rCol = (unionedNodeIds.contains(dNode->id) ? unionCteName : dNode->alias) + "." + rCol.substr(dot + 1);
+        auto buildUnionJoinCond = [&](const std::string &rawLeft,
+                                      const std::string &rawRight,
+                                      cppsqlx::SQLOperator op) -> std::string
+        {
+            std::string lCol = rawLeft;
+            if (auto dot = lCol.find('.'); dot != std::string::npos)
+                lCol = leftPrefix + "." + lCol.substr(dot + 1);
 
-        cppsqlx::SQLExpression onExpr = buildPredicateComparisonExpr(
-            operator""_col(lCol.c_str(), lCol.length()),
-            link.op,
-            operator""_col(rCol.c_str(), rCol.length()));
+            std::string rCol = rawRight;
+            if (auto dot = rCol.find('.'); dot != std::string::npos)
+                rCol = rightPrefix + "." + rCol.substr(dot + 1);
+
+            return buildPredicateComparisonExpr(
+                       operator""_col(lCol.c_str(), lCol.length()),
+                       op,
+                       operator""_col(rCol.c_str(), rCol.length()))
+                .toSQL();
+        };
+
+        std::string combinedOnSql;
+        if (link.conditions.empty())
+        {
+            combinedOnSql = buildUnionJoinCond(link.leftFieldName, link.rightFieldName, link.op);
+        }
+        else
+        {
+            for (const auto &cond : link.conditions)
+            {
+                std::string condSql = buildUnionJoinCond(cond.leftFieldName, cond.rightFieldName, cond.op);
+                combinedOnSql = combinedOnSql.empty()
+                                    ? condSql
+                                    : (combinedOnSql + " AND " + condSql);
+            }
+        }
+
+        cppsqlx::SQLExpression onExpr(combinedOnSql);
         query.join("INNER JOIN", extDs, extNode->alias, onExpr);
         unionedNodeIds.insert(extNode->id);
     }
+
     // 4. Filtres WHERE globaux et GROUP BY final
     compileGraphWhereAndGroupBy(query, hasAggregate, unionedNodeIds, "");
     return query;
@@ -796,6 +848,26 @@ void Application::loadQueryIntoVisualDesigner(const SavedQuery &savedQuery)
             link.isSetOperation = lJson.value("isSetOperation", false);
             link.setOp = static_cast<cppsqlx::SetOperator>(lJson.value("setOp", static_cast<int>(cppsqlx::SetOperator::UNION_ALL)));
 
+            if (lJson.contains("conditions") && lJson["conditions"].is_array())
+            {
+                for (const auto &cJson : lJson["conditions"])
+                {
+                    JoinCondition cond;
+                    cond.startPinId = cJson.value("startPinId", uintptr_t(0));
+                    cond.endPinId = cJson.value("endPinId", uintptr_t(0));
+                    cond.leftFieldName = cJson.value("leftFieldName", "");
+                    cond.rightFieldName = cJson.value("rightFieldName", "");
+                    cond.op = static_cast<cppsqlx::SQLOperator>(cJson.value("op", 0));
+                    link.conditions.push_back(std::move(cond));
+                }
+            }
+            else if (!link.leftFieldName.empty() || !link.rightFieldName.empty())
+            {
+                link.conditions.push_back(JoinCondition{
+                    link.startPinId, link.endPinId,
+                    link.leftFieldName, link.rightFieldName, link.op});
+            }
+
             m_visualQueryLinks.push_back(std::move(link));
         }
         ed::SetCurrentEditor(nullptr);
@@ -899,10 +971,36 @@ void Application::executeVisualQuery(const std::string &sql, const std::vector<s
         return;
     }
 
+    // Copie locale pour ne pas modifier le SQL affiché ou sauvegardé
+    std::string execSql = sql;
+    std::vector<std::string> execParams = parameters;
+
+    // Retire un éventuel point-virgule final avant d'ajouter LIMIT
+    while (!execSql.empty() && (execSql.back() == ';' || std::isspace(static_cast<unsigned char>(execSql.back()))))
+    {
+        execSql.pop_back();
+    }
+
+    // Vérifie si un LIMIT existe déjà en fin de requête (hors sous-requêtes)
+    std::string upperSql = execSql;
+    std::transform(upperSql.begin(), upperSql.end(), upperSql.begin(),
+                   [](unsigned char c)
+                   { return static_cast<char>(std::toupper(c)); });
+
+    // Récupère la valeur de designer_result_limit (ex: depuis m_designerResultLimit ou les réglages)
+    int designerResultLimit = m_designerResultLimit; // ex: 100 par défaut si > 0
+
+    if (designerResultLimit > 0 && upperSql.find("LIMIT ") == std::string::npos)
+    {
+        size_t nextParamIndex = execParams.size() + 1;
+        execSql += " LIMIT $" + std::to_string(nextParamIndex);
+        execParams.push_back(std::to_string(designerResultLimit));
+    }
+
     std::cout << "--------------------------------------------------------" << std::endl;
     std::cout << "- REQUÊTE COMPILÉE SOUMISE À POSTGRESQL :" << std::endl;
     std::cout << "--------------------------------------------------------" << std::endl;
-    std::cout << sql << std::endl;
+    std::cout << execSql << std::endl;
     std::cout << "--------------------------------------------------------" << std::endl;
 
     try
@@ -922,7 +1020,8 @@ void Application::executeVisualQuery(const std::string &sql, const std::vector<s
                     std::unique_ptr<cppsqlx::Statement> stmt = execConn.createStatement();
                     if (stmt)
                     {
-                        auto rowsRes = parameters.empty() ? stmt->execute(sql) : stmt->execute(sql, parameters);
+                        // Utilise execSql et execParams
+                        auto rowsRes = execParams.empty() ? stmt->execute(execSql) : stmt->execute(execSql, execParams);
                         if (rowsRes.has_value())
                         {
                             const auto &resultSet = rowsRes.value();
