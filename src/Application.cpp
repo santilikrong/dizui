@@ -1518,6 +1518,7 @@ void Application::renderTaskStepBuilderPanel(float panelWidth, float panelHeight
         ImGui::EndCombo();
     }
 
+    static bool s_truncateBeforeInsert = false;
     if (m_selectedTargetTypeIndex == 0)
     {
         ImGui::Spacing();
@@ -1525,7 +1526,20 @@ void Application::renderTaskStepBuilderPanel(float panelWidth, float panelHeight
         ImGui::RadioButton(tr("task.strategy_ctas"), &m_tableOperationMode, 0);
         ImGui::SameLine();
         ImGui::RadioButton(tr("task.strategy_insert"), &m_tableOperationMode, 1);
+
+        if (m_tableOperationMode == 1)
+        {
+            ImGui::Checkbox(tr("task.truncate_before_insert"), &s_truncateBeforeInsert);
+        }
+        else
+        {
+            s_truncateBeforeInsert = false;
+        }
         ImGui::Spacing();
+    }
+    else
+    {
+        s_truncateBeforeInsert = false;
     }
 
     ImGui::Spacing();
@@ -1574,9 +1588,23 @@ void Application::renderTaskStepBuilderPanel(float panelWidth, float panelHeight
         if (m_selectedTargetTypeIndex == 0)
         {
             if (m_tableOperationMode == 0)
+            {
                 currentUnit.convertToCTAS(targetSelect);
+            }
             else
+            {
+                if (s_truncateBeforeInsert)
+                {
+                    cppsqlx::UnitSelect truncateUnit;
+                    truncateUnit.name = currentUnit.name;
+                    truncateUnit.quoted = currentUnit.quoted;
+                    truncateUnit.parameterVariables = currentUnit.parameterVariables;
+                    truncateUnit.convertToTruncateTable(false, false);
+                    m_workingTaskContext.addStep(m_currentStepIndex, std::move(truncateUnit));
+                    ++m_currentStepIndex;
+                }
                 currentUnit.convertToInsert(targetSelect);
+            }
         }
         else
         {
@@ -1591,6 +1619,7 @@ void Application::renderTaskStepBuilderPanel(float panelWidth, float panelHeight
 
         m_workingTaskContext.addStep(m_currentStepIndex, std::move(currentUnit));
         std::memset(m_newTaskStepNameBuf, 0, sizeof(m_newTaskStepNameBuf));
+        s_truncateBeforeInsert = false;
         ++m_currentStepIndex;
     }
 
@@ -1617,10 +1646,14 @@ void Application::renderTaskStepsPreviewPanel(float panelWidth, float panelHeigh
         {
             ImGui::PushID(stepId);
             const char *typeStr = "SELECT";
-            if (unit.query.index() == 1)
+            if (std::holds_alternative<cppsqlx::InsertQuery>(unit.query))
                 typeStr = "INSERT";
-            else if (unit.query.index() == 2)
+            else if (std::holds_alternative<cppsqlx::CTASQuery>(unit.query))
                 typeStr = "CTAS";
+            else if (std::holds_alternative<cppsqlx::DropTableQuery>(unit.query))
+                typeStr = "DROP";
+            else if (std::holds_alternative<cppsqlx::TruncateTableQuery>(unit.query))
+                typeStr = "TRUNCATE";
 
             ImGui::Bullet();
             ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s %d :", tr("task.step_prefix"), stepId);

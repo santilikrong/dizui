@@ -802,7 +802,14 @@ void Application::renderExplorerTasks()
                     else
                     {
                         for (const auto &[stepId, unit] : task.steps())
-                            tooltipTxt += "\n   [" + std::string(tr("task.step_prefix")) + " " + std::to_string(stepId) + "] -> " + unit.name;
+                        {
+                            std::string stepDesc = unit.name;
+                            if (std::holds_alternative<cppsqlx::DropTableQuery>(unit.query))
+                                stepDesc = "DROP TABLE IF EXISTS " + unit.name;
+                            else if (std::holds_alternative<cppsqlx::TruncateTableQuery>(unit.query))
+                                stepDesc = "TRUNCATE TABLE " + unit.name;
+                            tooltipTxt += "\n   [" + std::string(tr("task.step_prefix")) + " " + std::to_string(stepId) + "] -> " + stepDesc;
+                        }
                     }
                     ImGui::SetItemTooltip("%s", tooltipTxt.c_str());
                 }
@@ -1037,7 +1044,7 @@ void Application::renderEditTaskStepsModal()
     if (m_showEditTaskModal)
         ImGui::OpenPopup(editTaskTitle.c_str());
 
-    ImGui::SetNextWindowSize(ImVec2(620.0f, 470.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(740.0f, 470.0f), ImGuiCond_Appearing);
     if (!ImGui::BeginPopupModal(editTaskTitle.c_str(), &m_showEditTaskModal, ImGuiWindowFlags_NoResize))
         return;
 
@@ -1107,17 +1114,26 @@ void Application::renderEditTaskStepsModal()
     int moveDown = -1;
     int removeIdx = -1;
     int insertDropBeforeIdx = -1;
+    int insertTruncateBeforeIdx = -1;
 
     for (int i = 0; i < static_cast<int>(m_editTaskUnits.size()); ++i)
     {
         ImGui::PushID(i);
         const auto &unit = m_editTaskUnits[i];
-        bool isDropStep = (unit.query.index() == 5);
-        bool isTableTarget = (unit.targetType == cppsqlx::TargetType::Table && !isDropStep);
+        const bool isDropStep = std::holds_alternative<cppsqlx::DropTableQuery>(unit.query);
+        const bool isTruncateStep = std::holds_alternative<cppsqlx::TruncateTableQuery>(unit.query);
+        const bool isInsertTableStep = (unit.targetType == cppsqlx::TargetType::Table &&
+                                        std::holds_alternative<cppsqlx::InsertQuery>(unit.query));
+        const bool isTableTarget = (unit.targetType == cppsqlx::TargetType::Table && !isDropStep && !isTruncateStep);
 
         if (isDropStep)
         {
             ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.25f, 1.0f), "[%s %d]  DROP TABLE IF EXISTS %s",
+                               tr("task.step_prefix"), i + 1, unit.name.c_str());
+        }
+        else if (isTruncateStep)
+        {
+            ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.30f, 1.0f), "[%s %d]  TRUNCATE TABLE %s",
                                tr("task.step_prefix"), i + 1, unit.name.c_str());
         }
         else
@@ -1125,13 +1141,47 @@ void Application::renderEditTaskStepsModal()
             ImGui::Text("[%s %d]  %s", tr("task.step_prefix"), i + 1, unit.name.c_str());
         }
 
+        // Recherche des étapes de maintenance contiguës (Drop / Truncate) juste avant cette étape
+        int dropBeforeIdx = -1;
+        int truncateBeforeIdx = -1;
+        if (isTableTarget)
+        {
+            for (int k = i - 1; k >= 0; --k)
+            {
+                const auto &prev = m_editTaskUnits[k];
+                if (prev.name != unit.name)
+                    break;
+                if (std::holds_alternative<cppsqlx::DropTableQuery>(prev.query))
+                    dropBeforeIdx = k;
+                else if (std::holds_alternative<cppsqlx::TruncateTableQuery>(prev.query))
+                    truncateBeforeIdx = k;
+                else
+                    break;
+            }
+        }
+
+        // Case à cocher "Truncate avant" uniquement pour le mode INSERT dans une table
+        if (isInsertTableStep)
+        {
+            const bool hasTruncateBefore = (truncateBeforeIdx >= 0);
+            ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 365.0f);
+            bool truncateChecked = hasTruncateBefore;
+            std::string truncateLabel = std::string(tr("edit_task.truncate_before")) + "##TruncateBeforeCheck";
+            if (ImGui::Checkbox(truncateLabel.c_str(), &truncateChecked))
+            {
+                if (truncateChecked && !hasTruncateBefore)
+                    insertTruncateBeforeIdx = i;
+                else if (!truncateChecked && hasTruncateBefore)
+                    removeIdx = truncateBeforeIdx;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(tr("edit_task.truncate_before_tooltip"), unit.name.c_str());
+        }
+
         // Case à cocher "Drop avant" uniquement si la cible est une Table
         if (isTableTarget)
         {
-            bool hasDropBefore = (i > 0 &&
-                                  m_editTaskUnits[i - 1].query.index() == 5 &&
-                                  m_editTaskUnits[i - 1].name == unit.name);
-
+            const bool hasDropBefore = (dropBeforeIdx >= 0);
             ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 215.0f);
             bool dropChecked = hasDropBefore;
             if (ImGui::Checkbox("Drop avant##DropBeforeCheck", &dropChecked))
@@ -1139,7 +1189,7 @@ void Application::renderEditTaskStepsModal()
                 if (dropChecked && !hasDropBefore)
                     insertDropBeforeIdx = i;
                 else if (!dropChecked && hasDropBefore)
-                    removeIdx = i - 1;
+                    removeIdx = dropBeforeIdx;
             }
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Insère un step DROP TABLE IF EXISTS %s juste avant cette étape.", unit.name.c_str());
@@ -1160,14 +1210,25 @@ void Application::renderEditTaskStepsModal()
         ImGui::PopID();
     }
 
+    auto makeMaintenanceUnit = [](const cppsqlx::UnitSelect &source)
+    {
+        cppsqlx::UnitSelect maintUnit{};
+        maintUnit.name = source.name;
+        maintUnit.quoted = source.quoted;
+        maintUnit.parameterVariables = source.parameterVariables;
+        return maintUnit;
+    };
+
+    if (insertTruncateBeforeIdx >= 0)
+    {
+        cppsqlx::UnitSelect truncateUnit = makeMaintenanceUnit(m_editTaskUnits[insertTruncateBeforeIdx]);
+        truncateUnit.convertToTruncateTable(false, false);
+        m_editTaskUnits.insert(m_editTaskUnits.begin() + insertTruncateBeforeIdx, std::move(truncateUnit));
+    }
     if (insertDropBeforeIdx >= 0)
     {
-        cppsqlx::UnitSelect dropUnit{};
-        dropUnit.name = m_editTaskUnits[insertDropBeforeIdx].name;
-        dropUnit.quoted = m_editTaskUnits[insertDropBeforeIdx].quoted;
-        dropUnit.parameterVariables = m_editTaskUnits[insertDropBeforeIdx].parameterVariables;
+        cppsqlx::UnitSelect dropUnit = makeMaintenanceUnit(m_editTaskUnits[insertDropBeforeIdx]);
         dropUnit.convertToDropTable(true);
-
         m_editTaskUnits.insert(m_editTaskUnits.begin() + insertDropBeforeIdx, std::move(dropUnit));
     }
     if (moveUp > 0)
