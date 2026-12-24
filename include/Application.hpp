@@ -286,7 +286,10 @@ private:
     void renderExplorerSavedQueries();
     void renderExplorerQueryRow(int index, int &outDuplicateIdx);
     void assignQueryToFolder(const std::string &queryName, const std::string &folderName);
+    bool renderExplorerTreeNode(const char *label);
     void renderExplorerTasks();
+    void renderExplorerTaskRow(const cppsqlx::Task &task, std::string &outTaskToDuplicate);
+    void duplicateSavedTask(const std::string &taskName);
     void openTaskEditor(const cppsqlx::Task &task);
     void renderExplorerWorkflows();
     void renderExplorerSettingsSection();
@@ -361,6 +364,8 @@ private:
     void renderQueryResultsPanel();
     void renderTaskManagementModals();
     void renderEditTaskStepsModal();
+    void renderEditTaskAddStepSection();
+    void renderEditTaskStepRow(int index, int &outMoveUp, int &outMoveDown, int &outRemoveIdx, int &outMaintTargetIdx, int &outMaintMode);
     void renderRenameTaskModal();
     void renderDeleteTaskModal();
     void renderQueryInspectAndDeleteModals();
