@@ -1,4 +1,5 @@
 #include "Application.hpp"
+#include "UiModalHelpers.hpp"
 #include <Localization.hpp>
 #include <SqlEditorHelpers.hpp>
 #include "IconsLucide.hpp"
@@ -95,11 +96,7 @@ namespace
         ImGui::Dummy(ImVec2(0.0f, 0.0f));
     }
 
-    template <size_t N>
-    void copyStringToBuffer(char (&dst)[N], const std::string &src)
-    {
-        std::snprintf(dst, N, "%s", src.c_str());
-    }
+    using dizui::ui::copyStringToBuffer;
 
     template <typename ExistsFn>
     std::string makeUniqueCopyName(const std::string &baseName, ExistsFn &&exists)
@@ -111,55 +108,6 @@ namespace
             candidate = baseName + "_" + std::to_string(suffix++);
         }
         return candidate;
-    }
-
-    template <size_t N, typename ConfirmFn>
-    void renderFolderNameModal(
-        const char *titleKey,
-        const char *popupId,
-        const char *inputId,
-        bool &showModal,
-        char (&buf)[N],
-        ConfirmFn &&onConfirm)
-    {
-        std::string modalTitle = std::string(tr(titleKey)) + popupId;
-        if (showModal)
-            ImGui::OpenPopup(modalTitle.c_str());
-
-        ImGui::SetNextWindowSize(ImVec2(380.0f, 145.0f), ImGuiCond_Once);
-        if (!ImGui::BeginPopupModal(modalTitle.c_str(), &showModal, ImGuiWindowFlags_NoResize))
-            return;
-
-        ImGui::Text("%s", tr("explorer.folder_name_label"));
-        ImGui::SetNextItemWidth(-1.0f);
-        bool enterPressed = ImGui::InputText(inputId, buf, N, ImGuiInputTextFlags_EnterReturnsTrue);
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        if (ImGui::Button(tr("btn.cancel"), ImVec2(100.0f, 0.0f)))
-        {
-            showModal = false;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-
-        bool valid = (std::strlen(buf) > 0);
-        if (!valid)
-            ImGui::BeginDisabled();
-
-        if (ImGui::Button(tr("btn.confirm"), ImVec2(110.0f, 0.0f)) || (enterPressed && valid))
-        {
-            onConfirm(std::string(buf));
-            showModal = false;
-            ImGui::CloseCurrentPopup();
-        }
-
-        if (!valid)
-            ImGui::EndDisabled();
-
-        ImGui::EndPopup();
     }
 }
 
@@ -1071,25 +1019,32 @@ void Application::renderQueryFolderModals()
     if (!m_activeProject)
         return;
 
-    renderFolderNameModal(
+    dizui::ui::renderSimpleRenameModal(
         "explorer.new_folder_modal_title",
         "###CreateQueryFolderModal",
+        "explorer.folder_name_label",
         "##NewQueryFolderInput",
         m_showCreateQueryFolderModal,
         m_newQueryFolderNameBuf,
+        110.0f,
         [this](const std::string &newName)
         {
             auto historyBefore = captureProjectHistorySnapshot();
             m_activeProject->createFolder(newName);
             recordProjectHistoryAction(tr("history.create_query_folder"), std::move(historyBefore));
-        });
+        },
+        {},
+        ImVec2(380.0f, 145.0f),
+        false);
 
-    renderFolderNameModal(
+    dizui::ui::renderSimpleRenameModal(
         "explorer.rename_folder_modal_title",
         "###RenameQueryFolderModal",
+        "explorer.folder_name_label",
         "##RenQueryFolderInput",
         m_showRenameQueryFolderModal,
         m_renameQueryFolderBuf,
+        110.0f,
         [this](const std::string &newName)
         {
             auto historyBefore = captureProjectHistorySnapshot();
@@ -1100,5 +1055,8 @@ void Application::renderQueryFolderModals()
                     sq.folder = newName;
             }
             recordProjectHistoryAction(tr("history.rename_query_folder"), std::move(historyBefore));
-        });
+        },
+        {},
+        ImVec2(380.0f, 145.0f),
+        false);
 }

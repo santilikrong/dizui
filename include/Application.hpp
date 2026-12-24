@@ -571,6 +571,10 @@ private:
     std::string m_reverseSelectedSchema = "public";
     std::set<std::string> m_reverseCheckedObjects;
     std::string m_reverseSelectedObject = "";
+    char m_reverseTableFilterBuf[128] = "";
+    std::string m_reverseLastGateway;
+    std::string m_reverseLastEnv;
+    std::shared_ptr<cppsqlx::Connection> m_reverseModalConn;
     std::vector<std::string> m_cachedSchemas;
     std::vector<std::string> m_cachedTables;
     std::vector<std::string> m_cachedViews;
@@ -594,6 +598,7 @@ private:
     int m_selectedQueryIndexForTask = -1;
     int m_selectedTargetTypeIndex = 0;
     int m_tableOperationMode = 0;
+    bool m_truncateBeforeInsert = false;
     int m_currentStepIndex = 1;
     cppsqlx::Task m_workingTaskContext;
 

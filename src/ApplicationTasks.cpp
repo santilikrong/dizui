@@ -1,4 +1,5 @@
 #include "Application.hpp"
+#include "UiModalHelpers.hpp"
 #include <Localization.hpp>
 #include "IconsLucide.hpp"
 #include "IconStyle.hpp"
@@ -155,7 +156,7 @@ void Application::renderExplorerTaskRow(const cppsqlx::Task &task, std::string &
         if (dizui::icons::menuItem(ICON_LC_TYPE, tr("explorer.ctx_rename")))
         {
             m_targetTaskName = task.name();
-            std::snprintf(m_editTaskNameBuf, sizeof(m_editTaskNameBuf), "%s", task.name().c_str());
+            dizui::ui::copyStringToBuffer(m_editTaskNameBuf, task.name());
             m_showRenameTaskModal = true;
         }
 
@@ -220,6 +221,7 @@ void Application::renderExplorerTasks()
             m_showCreateTaskModal = true;
             m_selectedQueryIndexForTask = -1;
             m_selectedTargetTypeIndex = 0;
+            m_truncateBeforeInsert = false;
             std::memset(m_newTaskNameBuf, 0, sizeof(m_newTaskNameBuf));
             std::memset(m_newTaskStepNameBuf, 0, sizeof(m_newTaskStepNameBuf));
         }
@@ -551,5 +553,251 @@ void Application::renderDeleteTaskModal()
         m_showDeleteTaskModal = false;
         ImGui::CloseCurrentPopup();
     }
+    ImGui::EndPopup();
+}
+
+void Application::renderTaskStepBuilderPanel(float panelWidth, float panelHeight)
+{
+    ImGui::BeginChild("LeftStepFormPanel", ImVec2(panelWidth, panelHeight), true);
+    ImGui::TextColored(ImVec4(0.55f, 0.35f, 0.9f, 1.0f), "%s", tr("task.build_step_header"));
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    ImGui::Text("%s", tr("task.step_index_label"));
+    ImGui::SetNextItemWidth(120.0f);
+    ImGui::InputInt("##StepIndexInput", &m_currentStepIndex, 1, 1);
+    if (m_currentStepIndex < 1)
+        m_currentStepIndex = 1;
+
+    ImGui::Spacing();
+    ImGui::Text("%s", tr("task.target_name_label"));
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::InputText("##StepNameInput", m_newTaskStepNameBuf, IM_ARRAYSIZE(m_newTaskStepNameBuf));
+
+    ImGui::Spacing();
+    ImGui::Text("%s", tr("task.target_type_label"));
+    ImGui::SetNextItemWidth(-1.0f);
+    const char *targetTypesLabels[] = {
+        tr("task.target_table"),
+        tr("task.target_view"),
+        tr("task.target_temp_table"),
+        tr("task.target_subquery")};
+
+    if (ImGui::BeginCombo("##TargetTypeComboSelector", targetTypesLabels[m_selectedTargetTypeIndex]))
+    {
+        for (int i = 0; i < 4; ++i)
+        {
+            if (ImGui::Selectable(targetTypesLabels[i], m_selectedTargetTypeIndex == i))
+                m_selectedTargetTypeIndex = i;
+        }
+        ImGui::EndCombo();
+    }
+
+    if (m_selectedTargetTypeIndex == 0)
+    {
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s", tr("task.write_strategy_label"));
+        ImGui::RadioButton(tr("task.strategy_ctas"), &m_tableOperationMode, 0);
+        ImGui::SameLine();
+        ImGui::RadioButton(tr("task.strategy_insert"), &m_tableOperationMode, 1);
+
+        if (m_tableOperationMode == 1)
+            ImGui::Checkbox(tr("task.truncate_before_insert"), &m_truncateBeforeInsert);
+        else
+            m_truncateBeforeInsert = false;
+        ImGui::Spacing();
+    }
+    else
+    {
+        m_truncateBeforeInsert = false;
+    }
+
+    ImGui::Spacing();
+    ImGui::Text("%s", tr("task.select_query_label"));
+    ImGui::SetNextItemWidth(-1.0f);
+    std::string comboPreview = tr("task.select_query_placeholder");
+    if (m_selectedQueryIndexForTask >= 0 && m_selectedQueryIndexForTask < static_cast<int>(m_savedQueries.size()))
+        comboPreview = m_savedQueries[m_selectedQueryIndexForTask].name;
+
+    if (ImGui::BeginCombo("##TaskQuerySelectorCombo", comboPreview.c_str()))
+    {
+        for (int i = 0; i < static_cast<int>(m_savedQueries.size()); ++i)
+        {
+            if (ImGui::Selectable(m_savedQueries[i].name.c_str(), m_selectedQueryIndexForTask == i))
+                m_selectedQueryIndexForTask = i;
+        }
+        ImGui::EndCombo();
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const bool isStepValid = (std::strlen(m_newTaskStepNameBuf) > 0) && (m_selectedQueryIndexForTask >= 0);
+    if (!isStepValid)
+        ImGui::BeginDisabled();
+
+    if (dizui::icons::button(ICON_LC_PLUS_CIRCLE, tr("task.btn_add_step"), "###AddTaskStep", ImVec2(-1.0f, 30.0f)))
+    {
+        cppsqlx::UnitSelect currentUnit;
+        currentUnit.name = m_newTaskStepNameBuf;
+        currentUnit.quoted = false;
+        cppsqlx::SelectQuery targetSelect;
+
+        if (m_selectedQueryIndexForTask >= 0 && m_selectedQueryIndexForTask < static_cast<int>(m_savedQueries.size()))
+        {
+            const auto &selectedQuery = m_savedQueries[m_selectedQueryIndexForTask];
+            currentUnit.parameterVariables = selectedQuery.parameterNames;
+            if (!selectedQuery.compiledSelectJson.is_null() && !selectedQuery.compiledSelectJson.empty())
+            {
+                if (auto selRes = cppsqlx::SelectQuery::fromJSON(selectedQuery.compiledSelectJson); selRes.has_value())
+                    targetSelect = std::move(selRes.value());
+            }
+        }
+
+        if (m_selectedTargetTypeIndex == 0)
+        {
+            if (m_tableOperationMode == 0)
+            {
+                currentUnit.convertToCTAS(targetSelect);
+            }
+            else
+            {
+                if (m_truncateBeforeInsert)
+                {
+                    cppsqlx::UnitSelect truncateUnit = makeMaintenanceUnit(currentUnit);
+                    truncateUnit.convertToTruncateTable(false, false);
+                    m_workingTaskContext.addStep(m_currentStepIndex, std::move(truncateUnit));
+                    ++m_currentStepIndex;
+                }
+                currentUnit.convertToInsert(targetSelect);
+            }
+        }
+        else
+        {
+            if (m_selectedTargetTypeIndex == 1)
+                currentUnit.targetType = cppsqlx::TargetType::View;
+            else if (m_selectedTargetTypeIndex == 2)
+                currentUnit.targetType = cppsqlx::TargetType::TemporaryTable;
+            else if (m_selectedTargetTypeIndex == 3)
+                currentUnit.targetType = cppsqlx::TargetType::SubQuery;
+            currentUnit.query = targetSelect;
+        }
+
+        m_workingTaskContext.addStep(m_currentStepIndex, std::move(currentUnit));
+        std::memset(m_newTaskStepNameBuf, 0, sizeof(m_newTaskStepNameBuf));
+        m_truncateBeforeInsert = false;
+        ++m_currentStepIndex;
+    }
+
+    if (!isStepValid)
+        ImGui::EndDisabled();
+
+    ImGui::EndChild();
+}
+
+void Application::renderTaskStepsPreviewPanel(float panelWidth, float panelHeight)
+{
+    ImGui::BeginChild("RightStepListPreviewPanel", ImVec2(panelWidth, panelHeight), true);
+    ImGui::TextColored(ImVec4(0.25f, 0.75f, 0.45f, 1.0f), "%s", tr("task.steps_sequence_header"));
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    if (m_workingTaskContext.steps().empty())
+    {
+        ImGui::TextDisabled("%s", tr("task.no_steps_hint"));
+    }
+    else
+    {
+        for (const auto &[stepId, unit] : m_workingTaskContext.steps())
+        {
+            ImGui::PushID(stepId);
+            const char *typeStr = "SELECT";
+            if (std::holds_alternative<cppsqlx::InsertQuery>(unit.query))
+                typeStr = "INSERT";
+            else if (std::holds_alternative<cppsqlx::CTASQuery>(unit.query))
+                typeStr = "CTAS";
+            else if (isDropStep(unit))
+                typeStr = "DROP";
+            else if (isTruncateStep(unit))
+                typeStr = "TRUNCATE";
+
+            ImGui::Bullet();
+            ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "%s %d :", tr("task.step_prefix"), stepId);
+            ImGui::SameLine();
+            ImGui::Text("[%s] -> %s", typeStr, unit.name.c_str());
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndChild();
+}
+
+void Application::renderCreateTaskModal()
+{
+    std::string modalTitle = std::string(tr("task.modal_title")) + "###CreateTaskModal";
+    if (m_showCreateTaskModal)
+        ImGui::OpenPopup(modalTitle.c_str());
+
+    ImGui::SetNextWindowSize(ImVec2(950.0f, 550.0f), ImGuiCond_Once);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(750.0f, 400.0f), ImVec2(1920.0f, 1080.0f));
+
+    if (!ImGui::BeginPopupModal(modalTitle.c_str(), &m_showCreateTaskModal, ImGuiWindowFlags_None))
+        return;
+
+    dizui::icons::drawIconLabel(ICON_LC_ACTIVITY, tr("task.modal_subtitle"), ImVec4(0.3f, 0.75f, 1.0f, 1.0f));
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    ImGui::Text("%s", tr("task.name_label"));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(300.0f);
+    if (ImGui::InputText("##TaskNameInput", m_newTaskNameBuf, IM_ARRAYSIZE(m_newTaskNameBuf)))
+        m_workingTaskContext.setName(m_newTaskNameBuf);
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const float panelHeight = ImGui::GetContentRegionAvail().y - 45.0f;
+    const float formPanelWidth = 410.0f;
+    const float previewPanelWidth = ImGui::GetContentRegionAvail().x - formPanelWidth - ImGui::GetStyle().ItemSpacing.x;
+
+    renderTaskStepBuilderPanel(formPanelWidth, panelHeight);
+    ImGui::SameLine();
+    renderTaskStepsPreviewPanel(previewPanelWidth, panelHeight);
+
+    ImGui::Separator();
+    const float availX = ImGui::GetContentRegionAvail().x;
+    ImGui::SetCursorPosX(availX - 240.0f);
+
+    if (ImGui::Button(tr("btn.cancel"), ImVec2(100.0f, 0.0f)))
+    {
+        m_workingTaskContext = cppsqlx::Task();
+        m_truncateBeforeInsert = false;
+        m_showCreateTaskModal = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+
+    const bool isTaskReady = (std::strlen(m_newTaskNameBuf) > 0) && (!m_workingTaskContext.steps().empty());
+    if (!isTaskReady)
+        ImGui::BeginDisabled();
+
+    if (ImGui::Button(tr("task.btn_validate"), ImVec2(130.0f, 0.0f)))
+    {
+        auto historyBefore = captureProjectHistorySnapshot();
+        m_savedTasks.push_back(std::move(m_workingTaskContext));
+        recordProjectHistoryAction(tr("history.create_task"), std::move(historyBefore));
+        m_workingTaskContext = cppsqlx::Task();
+        std::memset(m_newTaskNameBuf, 0, sizeof(m_newTaskNameBuf));
+        m_currentStepIndex = 1;
+        m_truncateBeforeInsert = false;
+        m_showCreateTaskModal = false;
+        ImGui::CloseCurrentPopup();
+    }
+
+    if (!isTaskReady)
+        ImGui::EndDisabled();
+
     ImGui::EndPopup();
 }
